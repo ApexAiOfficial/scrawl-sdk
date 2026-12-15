@@ -127,7 +127,7 @@ test("a redirect this environment hides (a browser's opaque redirect) is refused
   assert.equal(fetch.calls.length, 0);
 });
 
-test("robots compares paths after RFC 9309 percent-encoding normalisation (fixes-5 item 4)", () => {
+test("robots compares paths after RFC 9309 percent-encoding normalisation", () => {
   const rules = parseRobots("User-agent: *\nDisallow: /private/\nDisallow: /caf%C3%A9\nDisallow: /%7Euser\nDisallow: /a/b\n");
   for (const blocked of ["/%70rivate/x", "/private/x", "/%70%72ivate/", "/café", "/caf%c3%a9", "/~user/page", "/%7euser"]) {
     assert.equal(robotsAllow(rules, `https://e.example${blocked}`), false, blocked);
@@ -137,7 +137,7 @@ test("robots compares paths after RFC 9309 percent-encoding normalisation (fixes
   }
 });
 
-test("robots compares the path the client will send (fixes-5 review)", () => {
+test("robots compares the path the client will send", () => {
   const rules = parseRobots("User-agent: *\nDisallow: /My%20Documents/\nDisallow: /%7Bt%7D\nDisallow: /raw space/\nDisallow: /a|b\n");
   for (const blocked of ["/My Documents/f", "/My%20Documents/f", "/{t}", "/%7bt%7d", "/raw%20space/x", "/raw space/x",
                          "/a/../My%20Documents/f", "/x/./../My Documents/f", "/a%7Cb", "/a|b"]) {
@@ -148,7 +148,7 @@ test("robots compares the path the client will send (fixes-5 review)", () => {
   }
 });
 
-test("the module says how robots paths are compared (fixes-6 item 4)", async () => {
+test("the module says how robots paths are compared", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../src/local_fetch.js", import.meta.url), "utf8");
   const header = source.split("\nimport ")[0].replace(/\/\/ ?/g, "").replace(/\s+/g, " ");

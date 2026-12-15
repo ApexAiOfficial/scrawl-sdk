@@ -1,8 +1,8 @@
 name: Release
 
 # py-vX.Y.Z releases the Python package, ts-vX.Y.Z the npm package. Both build, run the full CI first, and attach
-# the build to a GitHub Release, created as a draft: the maintainer scans the attached files (ApexAi's ip-guard
-# scan-artifact and privacy-guard) and publishes the release only when they are clean, so nothing is public unscanned. Publishing to PyPI or npm runs only when the repository variable ENABLE_PYPI or
+# the build to a GitHub Release, created as a draft: the maintainer scans the attached files for anything
+# private or proprietary and publishes the release only when they are clean, so nothing is public unscanned. Publishing to PyPI or npm runs only when the repository variable ENABLE_PYPI or
 # ENABLE_NPM is "true" (PyPI: trusted publishing in the "pypi" environment; npm: the "npm" environment, with
 # provenance, using trusted publishing or an NPM_TOKEN secret). GitHub-hosted runners only.
 on:
