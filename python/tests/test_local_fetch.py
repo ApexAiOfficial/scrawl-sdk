@@ -194,7 +194,7 @@ def test_an_upgrade_to_https_on_the_same_host_is_followed() -> None:
 
 
 def test_robots_compares_paths_after_rfc_9309_percent_encoding_normalisation() -> None:
-    """SCCLD1 fixes-5 item 4 (TC-17): ``Disallow: /private/`` also covers ``/%70rivate/`` (an encoded unreserved
+    """``Disallow: /private/`` also covers ``/%70rivate/`` (an encoded unreserved
     octet is decoded before comparing); non-ASCII is percent-encoded and hex case does not matter; an encoded
     reserved octet (``%2F``) is not the character it encodes."""
     from scrawl._local_fetch import parse_robots, robots_allow
@@ -209,7 +209,7 @@ def test_robots_compares_paths_after_rfc_9309_percent_encoding_normalisation() -
 
 
 def test_robots_compares_the_path_the_client_will_send() -> None:
-    """fixes-5 review: characters a client percent-encodes on the wire (a space, braces, quotes, angle brackets, a
+    """Characters a client percent-encodes on the wire (a space, braces, quotes, angle brackets, a
     backslash, ^, `, |) are compared encoded, whichever side wrote them raw; dot segments are removed first, as the
     HTTP client removes them. The TypeScript SDK decides the same."""
     from scrawl._local_fetch import parse_robots, robots_allow
@@ -224,8 +224,8 @@ def test_robots_compares_the_path_the_client_will_send() -> None:
 
 
 def test_the_module_says_how_robots_paths_are_compared() -> None:
-    """SCCLD1 fixes-6 item 4 (TC-23): fixes-5 normalises percent-encoding (RFC 9309) and removes dot segments, but
-    the module's documentation still said percent-encoding was not normalised."""
+    """The module normalises percent-encoding (RFC 9309) and removes dot segments, and its documentation says so
+    (it once said percent-encoding was not normalised)."""
     from scrawl import _local_fetch
 
     doc = " ".join((_local_fetch.__doc__ or "").split())

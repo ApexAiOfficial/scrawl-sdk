@@ -1,4 +1,4 @@
-"""SCCLD1 CC-2: the site crawl and curation methods send what the API reads (mock transport)."""
+"""The site crawl and curation methods send what the API reads (mock transport)."""
 
 from __future__ import annotations
 
