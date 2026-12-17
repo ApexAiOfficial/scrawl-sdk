@@ -96,7 +96,7 @@ test("a relative Location names this API's own origin; an unusable one names not
   assert.equal(moved.code, "redirect_refused");
   assert.deepEqual(moved.details, { origin: "https://api.test" });
   assertNoSecrets(moved);
-  for (const location of ["javascript:alert('QUERY_SECRET')", "http://[bad/QUERY_SECRET", ""]) {
+  for (const location of ["javascript:alert('QUERY_SECRET')", "http://e.test:99999/QUERY_SECRET", ""]) {
     const { client, fetch } = makeClient([redirectTo(302, location)]);
     const error = await client.getJob("j1").catch((exc) => exc);
     assert.equal(error.code, "redirect_refused", location);
