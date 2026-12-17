@@ -16,6 +16,8 @@ import { VERSION } from "./version.js";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8088"; // loopback; set SCRAWL_BASE_URL to your Scrawl endpoint
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const REDIRECT_REFUSED = "redirect_refused";       // an SDK-only code, like local fetch's: not in the API's catalogue
 const LIST_KEYS = ["datasets", "versions", "jobs", "entries", "records", "results", "items", "assets", "skipped",
   "pages", "curations"];
 const ASSETS_ACTIVE = new Set(["pending", "running"]);
@@ -623,6 +625,31 @@ export class Scrawl {
     return apiKey ? String(text).replaceAll(apiKey, "***") : String(text);
   }
 
+  /**
+   * The error for a redirect answer: its status and the origin it points at, never the target's path or query (they
+   * may carry a token). Built inside the request's try block, so it never throws.
+   */
+  _redirectRefusal(res, url) {
+    const opaque = res.type === "opaqueredirect" || res.status === 0;
+    let origin = null;
+    try {
+      const location = opaque ? null : res.headers?.get("location");
+      const parsed = location ? new URL(location, url) : null;
+      if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) origin = this._scrub(parsed.origin);
+    } catch {
+      origin = null;                                   // an unusable Location header: say so, quote nothing
+    }
+    const where = origin ? `to ${origin}` : "to an address this client cannot read";
+    const message = opaque
+      ? "The API answered with a redirect (its status and target are hidden here) and the client does not follow "
+        + "redirects, so nothing was re-sent to its target; baseUrl must be the API's final address"
+      : `The API answered ${res.status}, redirecting ${where}; the client does not follow redirects, so the request, `
+        + "its API key and its body were not re-sent there. baseUrl must be the API's final address";
+    return new ScrawlError(message, {
+      status: opaque ? null : res.status, code: REDIRECT_REFUSED, details: origin ? { origin } : null,
+    });
+  }
+
   _delay(attempt, response) {
     const retryAfter = response ? retryAfterSeconds(response.headers) : null;
     if (retryAfter !== null) return Math.min(retryAfter, 60) * 1000;
@@ -641,20 +668,28 @@ export class Scrawl {
     for (let attempt = 0; ; attempt += 1) {
       let response = null;
       let error = null;
+      let refusal = null;
       try {
-        const res = await this._fetch(url, { method, headers, body, signal: timeoutSignal(this.timeoutMs) });
-        try {
-          const data = raw && res.status < 400 ? await res.arrayBuffer() : await res.text();
-          response = { status: res.status, headers: res.headers, body: data };
-        } catch (exc) {
-          if (res.status < 400) throw exc;
-          response = { status: res.status, headers: res.headers, body: "" };   // keep the status and Retry-After
+        // "manual": fetch would otherwise re-send this request, headers and body included, to the redirect's target.
+        const res = await this._fetch(url, { method, headers, body, redirect: "manual", signal: timeoutSignal(this.timeoutMs) });
+        if (isRedirect(res)) {
+          refusal = this._redirectRefusal(res, url);
+          dropBody(res);
+        } else {
+          try {
+            const data = raw && res.status < 400 ? await res.arrayBuffer() : await res.text();
+            response = { status: res.status, headers: res.headers, body: data };
+          } catch (exc) {
+            if (res.status < 400) throw exc;
+            response = { status: res.status, headers: res.headers, body: "" };   // keep the status and Retry-After
+          }
         }
       } catch (exc) {
         error = exc?.name === "TimeoutError" || exc?.name === "AbortError"
           ? new APITimeoutError(`Request timed out after ${this.timeoutMs} ms`)
           : new APIConnectionError(`Connection failed: ${this._scrub(exc?.message ?? exc)}`);
       }
+      if (refusal) throw refusal;                          // never retried: a retry would meet the same redirect
       if (response?.status === 409 && keyed && Date.now() < replayDeadline
           && !neverRetry(codeOf(jsonBody(response.body)))) {
         await this._sleep(Math.max(1000, this._delay(0, response)));
@@ -697,6 +732,20 @@ function checkEngine(requested, result) {
       { code: ErrorCode.RENDER_NOT_SUPPORTED, details: { engine: result.engine ?? null } });
   }
   return result;
+}
+
+/** A redirect answer to a `redirect: "manual"` call: a 3xx with a Location, or a browser's opaque redirect. */
+function isRedirect(res) {
+  return REDIRECT_STATUSES.has(res?.status) || res?.type === "opaqueredirect" || res?.status === 0;
+}
+
+/** Close a response's body unread (the call is over, and nothing in it is wanted); never throws, never waits. */
+function dropBody(res) {
+  try {
+    res.body?.cancel?.().catch(() => {});
+  } catch {
+    // a body that cannot be cancelled is left to be collected
+  }
 }
 
 function waitFor(deadline) {

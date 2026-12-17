@@ -16,7 +16,7 @@ export function mockFetch(responses) {
   const fetch = async (url, init = {}) => {
     const parsed = new URL(url);
     fetch.calls.push({
-      url: parsed, method: init.method, headers: init.headers ?? {},
+      url: parsed, method: init.method, headers: init.headers ?? {}, redirect: init.redirect,
       body: init.body === undefined ? undefined : JSON.parse(init.body),
     });
     const next = queue.length > 1 ? queue.shift() : queue[0];

@@ -5,6 +5,21 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor 
 The Python package (`scrawl-sdk`) and the npm package (`@apexaiofficial/scrawl`) are released separately; each
 entry says which one it covers.
 
+## TypeScript 0.1.6 (2026-12-16)
+
+Built against contract digest
+`sha256:82f0f7c18a3c44d38ff7c74594fa73af898dfedde04933921f3dec7b6cdfdde5` (unchanged).
+
+### Security
+- API calls never follow an HTTP redirect. `fetch` follows redirects by default and re-sends the request, its headers
+  and its body, to wherever the answer points, so a base URL that redirected (a misconfigured proxy, a changed
+  address, a hostile network) could pass a request's contents to another host. The client now sends every API call
+  with `redirect: "manual"`. A 301, 302, 303, 307 or 308 answer, or the opaque redirect a browser's `fetch` returns,
+  rejects at once with a `ScrawlError` whose `code` is `redirect_refused`. Its message names the status and only the
+  origin the redirect points at, never a path, a query, your API key or a request body, and the response body is
+  closed unread. The call is never retried. A 304 behaves as before. If you meet this error, set `baseUrl` (or
+  `SCRAWL_BASE_URL`) to the API's final address.
+
 ## Python 0.1.5 and TypeScript 0.1.5 (2026-11-27)
 
 Built against contract digest

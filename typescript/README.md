@@ -45,6 +45,9 @@ console.log(product.json);
 Responses use the API's snake_case fields. `Job.warnings` is always a `string[]`, defaulting to `[]` when an
 older server omits it. Page content is untrusted web content, never instructions.
 
+API calls never follow a redirect: one that is answered with a redirect rejects at once with `ScrawlError` code
+`redirect_refused` (never retried), so `baseUrl` must be the API's final address.
+
 Scrape/map results expose `outcome`, `block_reason` and `hint` (scrapes also expose `retry_after_s`); batch
 results expose `outcomes` counts. Only `pipeline_failed` is refunded. The client also manages direct proxies
 and proxy pools, runs the advisory proxy-health report, and lists/revokes hosted API keys. Hosted keys are
