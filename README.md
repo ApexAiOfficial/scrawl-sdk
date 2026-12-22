@@ -581,7 +581,7 @@ Every command and option: [docs/cli.md](docs/cli.md).
 
 ## Troubleshooting
 
-Start with `scrawl doctor`: it names the failing check (`base_url`, `tls`, `reachable`, `auth` or `proxy`).
+Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`, `tls`, `reachable`, `auth` or `proxy`).
 
 | Symptom | Likely cause and fix |
 | --- | --- |

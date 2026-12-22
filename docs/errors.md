@@ -38,7 +38,8 @@ All classes subclass `ScrawlError`; `APITimeoutError` subclasses `APIConnectionE
 
 The SDKs never follow a redirect, so a request's body and your API key are never re-sent to another address. A 301, 302,
 303, 307 or 308 answer is a `ScrawlError` whose `code` is `redirect_refused`; like `render_not_supported`, the SDK
-raises it, not the API. It is never retried. The message names the status and only the origin the redirect points at. Set
+raises it, not the API. It is never retried. The message names the status (Python leaves it
+out when the redirect's address cannot be read) and only the origin the redirect points at. Set
 `base_url` / `baseUrl` (or `SCRAWL_BASE_URL`) to the API's final address.
 
 ## Retries

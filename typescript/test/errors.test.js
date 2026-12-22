@@ -147,6 +147,7 @@ test("a failed result never shows the API key, and content is what the API sent"
 
 for (const [name, detail] of Object.entries({
   "in capitals": ECHOED.toUpperCase(), "percent-encoded in lower case": encodeURIComponent(ECHOED).toLowerCase(),
+  "partly percent-encoded": ECHOED.replace("+", "%2B"), "split by a zero-width space": `${ECHOED.slice(0, 9)}\u200b${ECHOED.slice(9)}`,
   "split by a line break": `${ECHOED.slice(0, 9)}\n${ECHOED.slice(9)}`,
 })) {
   test(`an error never shows the API key: ${name}`, async () => {

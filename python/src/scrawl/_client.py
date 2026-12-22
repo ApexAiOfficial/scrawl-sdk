@@ -16,7 +16,6 @@ import asyncio
 import base64
 import os
 import random
-import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -535,8 +534,8 @@ def _new_http_client(kind: Any, timeout: float) -> Any:
         problem = ("a SOCKS proxy, and SOCKS support is not installed. Install it with: python -m pip install "
                    "\"httpx[socks]\" (pip cannot use a SOCKS proxy without it either: run that command with the proxy "
                    "variables unset, or through an HTTP proxy). Or")
-    except ValueError as exc:
-        if "proxy" not in str(exc).lower():
+    except (ValueError, httpx.InvalidURL) as exc:
+        if isinstance(exc, ValueError) and "proxy" not in str(exc).lower():
             raise
         problem = "a proxy this client cannot use: it takes http://, https://, socks5:// and socks5h:// ones. Change it, or"
     # Outside the handlers: httpx's own text, which may quote the proxy's address, is not chained to this error.
@@ -633,12 +632,12 @@ class _Transport:
             return min(retry_after, 60.0)
         return min(0.5 * (2 ** attempt) + random.uniform(0, 0.25), 20.0)
 
-    def unreadable_redirect(self, exc: UnicodeError) -> ScrawlError | None:
-        """The refusal when EXC is about a redirect's internationalised host name, which httpx lets through as is."""
-        if not type(exc).__module__.startswith("idna"):
+    def unreadable_redirect(self, request: _Request, exc: Exception) -> ScrawlError | None:
+        """The refusal when EXC is about a redirect's target, which httpx reads and may refuse with a bare error."""
+        if not isinstance(exc, httpx.InvalidURL) and not type(exc).__module__.startswith("idna"):
             return None
-        try:
-            httpx.URL(self.base_url).host                # the base URL's own host name: not a redirect's
+        try:                                             # a bad address of the request itself is not a redirect's
+            httpx.URL(self.base_url + request.path, params=request.params or None).host
         except (UnicodeError, httpx.InvalidURL):
             return None
         return self._refused(None, None)
@@ -769,8 +768,8 @@ class Scrawl(_Endpoints):
                                               follow_redirects=False)       # whatever your own http_client does
             except httpx.HTTPError as exc:
                 error: ScrawlError | None = self._t.failure(exc)
-            except UnicodeError as exc:
-                error = self._t.unreadable_redirect(exc)
+            except (UnicodeError, httpx.InvalidURL) as exc:
+                error = self._t.unreadable_redirect(request, exc)
                 if error is None:
                     raise
             else:
@@ -888,8 +887,8 @@ class AsyncScrawl(_Endpoints):
                                                     headers=headers, follow_redirects=False)
             except httpx.HTTPError as exc:
                 error: ScrawlError | None = self._t.failure(exc)
-            except UnicodeError as exc:
-                error = self._t.unreadable_redirect(exc)
+            except (UnicodeError, httpx.InvalidURL) as exc:
+                error = self._t.unreadable_redirect(request, exc)
                 if error is None:
                     raise
             else:

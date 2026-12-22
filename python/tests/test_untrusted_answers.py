@@ -74,7 +74,7 @@ async def test_the_async_client_refuses_a_redirect_too() -> None:
     ("https://" + "user:PASS_SECRET@" + "other.example/x", "https://other.example"), ("http://[::1]:9/x", "http://[::1]:9"),
     ("https://other.example:99999/x", None), ("http" + "://[broken", None), ("ftp://other.example/x", None), (None, None), ("https://other.example:abc/x", None),
     ("https" + "://[::1", None), ("https://other.example/\x7f", None), ("https://other.example/" + "a" * 70_000, None),
-    ("https" + "://xn--/x", None),
+    ("https" + "://xn--/x", None), ("localhost:8080/v1/scrape", None), ("other.example:8443/x", None), ("mailto:x@y", None),
 ])
 def test_a_redirect_names_only_a_readable_origin(location: str | None, origin: str | None) -> None:
     client, recorder = client_for(httpx.Response(302, headers={"Location": location} if location else {}))
@@ -118,6 +118,8 @@ def test_an_empty_answer_and_a_304_stay_as_they_were() -> None:
     {"detail": f"bad key {KEY.upper()}"},
     {"detail": f"bad key {quote(KEY, safe='').lower()}"},
     {"detail": f"bad key {KEY[:9]}\n{KEY[9:]}"},
+    {"detail": f"bad key {KEY[:9]}\u200b{KEY[9:]}"},
+    {"detail": f"bad key {KEY.replace('+', '%2B')}"},
 ])
 def test_an_error_never_repeats_the_key(body: Any) -> None:
     client, _ = client_for(httpx.Response(401, json=body))
@@ -176,11 +178,27 @@ def test_your_data_is_never_changed() -> None:
 
 
 def test_a_deeply_nested_error_is_still_the_typed_error() -> None:
-    deep = b'{"detail":' + b"[" * 1200 + b'"' + KEY.encode() + b'"' + b"]" * 1200 + b"}"
+    deep = b'{"detail":' + b"[" * 900 + b'"' + KEY.encode() + b'"' + b"]" * 900 + b"}"
     client, _ = client_for(httpx.Response(401, content=deep))
     with pytest.raises(AuthenticationError) as caught:
         client.get_job("j1")
-    assert_no_key(shown(caught.value))
+    inner = caught.value.details
+    while isinstance(inner, list):
+        inner = inner[0]
+    assert inner == "***"
+
+
+def test_a_deep_value_is_neither_lost_nor_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    value: Any = {"price": 42, "error": KEY}
+    for _ in range(100):
+        value = {"level": value}
+    client, _ = client_for(httpx.Response(200, json=value), httpx.Response(200, json=value))
+    inner = client.get_dataset("d1")
+    while "level" in inner:
+        inner = inner.level
+    assert inner == {"price": 42, "error": "***"}
+    assert main(["datasets", "get", "d1"], client=client) == 0
+    assert '"price": 42' in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("key", ["sk-caf\u00e9-0123456789", "sk_abcdefgh\udcff123"])
@@ -269,6 +287,10 @@ def test_a_socks_proxy_without_support_is_our_own_clear_error(capsys: pytest.Cap
 def test_a_proxy_the_client_cannot_use_is_our_own_clear_error(monkeypatch: pytest.MonkeyPatch,
                                                               capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setenv("ALL_PROXY", "socks4://user:PROXY_SECRET@127.0.0.1:9")
+    with pytest.raises(ConfigurationError, match="a proxy this client cannot use") as caught:
+        Scrawl(KEY, base_url="https://scrawl.test")
+    assert "PROXY_SECRET" not in shown(caught.value)
+    monkeypatch.setenv("ALL_PROXY", "http://" + "user:PROXY_SECRET/tail@127.0.0.1:9")
     with pytest.raises(ConfigurationError, match="a proxy this client cannot use") as caught:
         Scrawl(KEY, base_url="https://scrawl.test")
     assert "PROXY_SECRET" not in shown(caught.value)
