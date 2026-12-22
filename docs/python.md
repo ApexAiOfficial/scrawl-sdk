@@ -160,6 +160,9 @@ except ScrawlError as error:
         ...
 ```
 
+An API call that is answered with a redirect raises `ScrawlError` with the code `redirect_refused`, also with your own
+`http_client`: see [Redirects](errors.md#redirects).
+
 ## Contract
 
 `scrawl.__contract__` is the digest of the contract bundle this version was built against

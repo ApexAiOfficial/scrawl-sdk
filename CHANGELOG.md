@@ -5,6 +5,35 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor 
 The Python package (`scrawl-sdk`) and the npm package (`@apexaiofficial/scrawl`) are released separately; each
 entry says which one it covers.
 
+## Python 0.1.6 and TypeScript 0.1.7 (2026-12-22)
+
+Built against contract digest
+`sha256:82f0f7c18a3c44d38ff7c74594fa73af898dfedde04933921f3dec7b6cdfdde5` (unchanged).
+
+### Security
+- Both SDKs and the CLI: an answer that repeats your API key can no longer show it. The key is replaced with `***` in
+  an error's message, code, details and request ID, in the error texts of a successful answer (such as a failed job's
+  `error` or `failure_reason`), and in everything the CLI prints or names a file after. Page content, extracted JSON
+  and dataset records in the SDKs' results are not changed.
+- Python: API calls never follow a redirect, also when you pass an `http_client` that follows them. Such a client could
+  send a request's body on to another host.
+
+### Fixed
+- Python: a redirect answer (301, 302, 303, 307 or 308) raises a `ScrawlError` whose `code` is `redirect_refused`, as
+  in TypeScript since 0.1.6. An empty redirect was returned as `None`, so code that read the result crashed. The
+  message names the status and only the origin the redirect points at. If you meet it, set `base_url` (or
+  `SCRAWL_BASE_URL`) to the API's final address. A 304 and an empty successful answer behave as before.
+- Python: with a SOCKS proxy in the environment and no SOCKS support installed, creating a client raises a
+  `ConfigurationError` that says what to install, instead of an `ImportError` from `httpx`. A proxy of a kind the client
+  cannot use raises a `ConfigurationError` too, and `scrawl doctor` reports both as `proxy_env`.
+
+### Added
+- Python: the `socks` extra (`scrawl-sdk[socks]`).
+
+### Documentation
+- The README installs the latest releases (it still installed TypeScript 0.1.5, which follows redirects), counts the
+  covered operations correctly, and checks a release file without a GitHub account. Tests now hold the first two.
+
 ## TypeScript 0.1.6 (2026-12-16)
 
 Built against contract digest

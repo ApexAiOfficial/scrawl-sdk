@@ -11,6 +11,7 @@
 import {
   APIConnectionError, APITimeoutError, ConfigurationError, ErrorCode, ScrawlError, codeOf, errorFor, neverRetry,
 } from "./errors.js";
+import { KEY_CHARS, KeyScrubber } from "./scrub.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_REDIRECTS, fetchPage } from "./local_fetch.js";
 import { VERSION } from "./version.js";
 
@@ -24,9 +25,8 @@ const ASSETS_ACTIVE = new Set(["pending", "running"]);
 const JOBS_ACTIVE = new Set(["PENDING", "RUNNING"]);
 // A job's status reaches you as the server sent it: the lower case (the API's JobStatus) from current servers, the
 // upper case from older ones. The SDK's own logic (the waits) reads either spelling.
+const SCRUBBERS = new WeakMap();
 const API_KEYS = new WeakMap(); // the key never lives on the instance, so logging a client cannot print it
-// What an API key may contain: visible ASCII, the characters an HTTP header value can carry as a token.
-const KEY_CHARS = /^[\x21-\x7e]+$/;
 
 function toBase64(bytes) {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
@@ -134,6 +134,7 @@ export class Scrawl {
   constructor({ apiKey, baseUrl, timeoutMs = 90_000, maxRetries = 2, fetch, allowInsecureHttp } = {}) {
     // A key read from a file or a CRLF .env file keeps its line ending: trim it rather than send it.
     API_KEYS.set(this, String(apiKey || env("SCRAWL_API_KEY") || "").trim() || null);
+    SCRUBBERS.set(this, new KeyScrubber(API_KEYS.get(this)));
     this.baseUrl = String(baseUrl || env("SCRAWL_BASE_URL") || DEFAULT_BASE_URL).replace(/\/+$/, "");
     checkBaseUrl(this.baseUrl, allowInsecureHttp ?? env("SCRAWL_ALLOW_INSECURE_HTTP") === "1");
     this.timeoutMs = timeoutMs;
@@ -160,7 +161,7 @@ export class Scrawl {
     const json = clean({ url, formats: formats || ["markdown"], schema, instruction, profile,
       wait_seconds: this._serverWait(waitSeconds), engine, wait_for_ms: waitForMs,
       only_main_content: onlyMainContent, include_tags: includeTags, exclude_tags: excludeTags });
-    return checkEngine(engine,
+    return checkEngine(SCRUBBERS.get(this), engine,
       await this._call({ method: "POST", path: "/v1/scrape", json, idempotencyKey: newKey(idempotencyKey) }));
   }
 
@@ -202,13 +203,13 @@ export class Scrawl {
   async scrapeResult(jobId, { waitSeconds = 0, formats, engine } = {}) {
     const params = { wait_seconds: this._serverWait(waitSeconds) || undefined,
       formats: formats?.length ? formats.join(",") : undefined };
-    return checkEngine(engine, await this._call({ method: "GET", path: `/v1/scrape/${seg(jobId)}/content`, params }));
+    return checkEngine(SCRUBBERS.get(this), engine, await this._call({ method: "GET", path: `/v1/scrape/${seg(jobId)}/content`, params }));
   }
 
   /** Same-host URLs of a site: the start page's links plus its sitemap (`engine` as for `scrape`). */
   async map(url, { limit = 100, waitSeconds = 30, engine, waitForMs, idempotencyKey } = {}) {
     const json = { url, limit, wait_seconds: this._serverWait(waitSeconds), ...clean({ engine, wait_for_ms: waitForMs }) };
-    return checkEngine(engine,
+    return checkEngine(SCRUBBERS.get(this), engine,
       await this._call({ method: "POST", path: "/v1/map", json, idempotencyKey: newKey(idempotencyKey) }));
   }
 
@@ -621,8 +622,7 @@ export class Scrawl {
 
   /** A library's error text with the API key replaced: some quote the header value they refused. */
   _scrub(text) {
-    const apiKey = API_KEYS.get(this);
-    return apiKey ? String(text).replaceAll(apiKey, "***") : String(text);
+    return SCRUBBERS.get(this).text(String(text));
   }
 
   /**
@@ -696,7 +696,7 @@ export class Scrawl {
         continue;
       }
       const canRetry = (method === "GET" || keyed) && attempt < this.maxRetries;
-      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw);
+      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, SCRUBBERS.get(this));
       if (error && !canRetry) throw error;
       await this._sleep(this._delay(attempt, response));
     }
@@ -725,11 +725,11 @@ export class Scrawl {
 
 /** RESULT with an upper-case job status (an older server's) in the lower case: top level, `jobs` and `versions`. */
 /** The downgrade guard: `browser` was asked for, but a finished result says another engine rendered it. */
-function checkEngine(requested, result) {
+function checkEngine(scrubber, requested, result) {
   if (requested === "browser" && result && (result.status === "completed" || result.status === "failed")
       && result.engine !== "browser") {
     throw new ScrawlError("The server did not render this page in a browser (it may predate the browser engine)",
-      { code: ErrorCode.RENDER_NOT_SUPPORTED, details: { engine: result.engine ?? null } });
+      { code: ErrorCode.RENDER_NOT_SUPPORTED, details: { engine: scrubber.all(result.engine ?? null) } });
   }
   return result;
 }
@@ -752,22 +752,24 @@ function waitFor(deadline) {
   return Math.trunc(Math.min(60, Math.max(1, (deadline - Date.now()) / 1000)));
 }
 
-function decode(response, raw) {
-  const requestId = response.headers?.get("x-request-id") ?? null;
+function decode(response, raw, scrubber) {
+  const requestId = scrubber.all(response.headers?.get("x-request-id") ?? null);
   if (response.status >= 400) {
     let body;
     try {
       body = JSON.parse(response.body);
     } catch {
-      body = { detail: String(response.body).slice(0, 500) };
+      body = { detail: scrubber.text(String(response.body)).slice(0, 500) };   // scrubbed first: a cut key is still a key
     }
-    throw errorFor(response.status, body, { requestId, retryAfter: retryAfterSeconds(response.headers) });
+    throw errorFor(response.status, scrubber.all(body), { requestId, retryAfter: retryAfterSeconds(response.headers) });
   }
   if (raw) return response.body;
   if (response.status === 204 || !response.body) return null;
+  let data;
   try {
-    return JSON.parse(response.body);
+    data = JSON.parse(response.body);
   } catch {
     throw new ScrawlError("The API returned a response that is not JSON", { status: response.status, requestId });
   }
+  return scrubber.errors(data);
 }

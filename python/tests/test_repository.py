@@ -64,6 +64,38 @@ def test_typescript_versions_agree() -> None:
     assert not package.get("private"), "the npm package must be publishable"
 
 
+def _package_versions() -> dict[str, str]:
+    package = json.loads((REPO / "typescript" / "package.json").read_text(encoding="utf-8"))
+    return {"py": scrawl.__version__, "ts": package["version"]}
+
+
+def test_the_readme_installs_the_current_versions() -> None:
+    """An old pin outlives its release: 0.1.5 of the TypeScript SDK was still installed after 0.1.6 fixed a leak."""
+    readme, versions = (REPO / "README.md").read_text(encoding="utf-8"), _package_versions()
+    pins = re.findall(r"\b(py|ts)-v(\d+\.\d+\.\d+)", readme)
+    assert {kind for kind, _ in pins} == {"py", "ts"}
+    assert {(kind, version) for kind, version in pins} == set(versions.items())
+    files = {("py", v) for v in re.findall(r"scrawl_sdk-(\d+\.\d+\.\d+)-", readme)}
+    files |= {("ts", v) for v in re.findall(r"apexaiofficial-scrawl-(\d+\.\d+\.\d+)\.tgz", readme)}
+    files |= {("py", v) for v in re.findall(r"(?:Python SDK |scrawl-python/)(\d+\.\d+\.\d+)", readme)}
+    files |= {("ts", v) for v in re.findall(r"(?:TypeScript SDK |scrawl-ts/)(\d+\.\d+\.\d+)", readme)}
+    assert files == set(versions.items())
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    newest = {name: re.search(rf"^## .*\b{name} (\d+\.\d+\.\d+)", changelog, re.M) for name in ("Python", "TypeScript")}
+    assert {name: found and found.group(1) for name, found in newest.items()} == \
+        {"Python": versions["py"], "TypeScript": versions["ts"]}
+
+
+def test_the_readme_counts_the_covered_operations() -> None:
+    operations = json.loads((REPO / "coverage.json").read_text(encoding="utf-8"))["operations"]
+    left_out = {name for name, row in operations.items() if "excluded" in row}
+    administrative = {name for name in left_out if operations[name]["excluded"].startswith("Administrative")}
+    readme = " ".join((REPO / "README.md").read_text(encoding="utf-8").split())
+    assert (f"cover the same {len(operations) - len(left_out)} of the API's {len(operations)} operations. The "
+            f"{len(left_out)} left out are {len(administrative)} administrative routes") in readme
+    assert f"and {len(left_out - administrative)} legacy routes" in readme
+
+
 @pytest.mark.parametrize("name", ["LICENSE", "NOTICE"])
 def test_packaged_license_files_match_the_repository(name: str) -> None:
     root = (REPO / name).read_bytes()
