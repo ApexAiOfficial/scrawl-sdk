@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { inspect } from "node:util";
 
 import { neverRetry, RETRYABLE } from "../src/errors.js";
 import {
@@ -106,4 +107,40 @@ test("the type declarations list exactly the runtime ErrorCode", () => {
   assert.equal(block[1].split("\n").filter((line) => line.trim().startsWith("readonly")).length,
     Object.keys(declared).length, "every declaration has the expected form");
   assert.deepEqual(declared, { ...ErrorCode });
+});
+
+// -- an answer that repeats the API key -------------------------------------------------------------------------------
+
+const ECHOED = "sk-marker/echoed+back-0123456789";    // synthetic; "/" and "+" change when percent-encoded
+
+function everythingShown(error) {
+  return [error.message, String(error), inspect(error, { depth: 9 }), JSON.stringify(error)].join("\n");
+}
+
+for (const [name, response] of Object.entries({
+  "in the message and the details": { body: { error: { code: "unauthorized", message: `bad key ${ECHOED}`,
+    details: { [ECHOED]: [`x${ECHOED}y`, { k: ECHOED }] } } } },
+  "as the code and the request id": { body: { error: { code: ECHOED, message: "no", request_id: ECHOED } } },
+  "percent-encoded, in the legacy shape": { body: { detail: `bad key ${encodeURIComponent(ECHOED)}`, code: "unauthorized" } },
+  "in a body that is not JSON, cut in the middle of the key": { body: "x".repeat(490) + ECHOED },
+  "in the X-Request-ID header": { body: { detail: "no" }, headers: { "X-Request-ID": `rq-${ECHOED}` } },
+})) {
+  test(`an error never shows the API key: ${name}`, async () => {
+    const { client } = makeClient([{ status: 401, ...response }], { apiKey: ECHOED });
+    const error = await client.getJob("j1").catch((exc) => exc);
+    assert.ok(error instanceof AuthenticationError, String(error));
+    const text = everythingShown(error);
+    for (const form of [ECHOED, encodeURIComponent(ECHOED), ECHOED.slice(0, 10)]) assert.ok(!text.includes(form), text);
+    assert.ok(text.includes("***"), text);
+  });
+}
+
+test("a failed result never shows the API key, and content is what the API sent", async () => {
+  const markdown = `a page that shows ${ECHOED}`;
+  const { client } = makeClient([{ body: { status: "failed", error: { message: `refused ${ECHOED}` }, markdown,
+    items: [{ error: ECHOED, url: "https://e.example/" }] } }], { apiKey: ECHOED });
+  const job = await client.getJob("j1");
+  assert.equal(job.error.message, "refused ***");
+  assert.equal(job.items[0].error, "***");
+  assert.equal(job.markdown, markdown);
 });

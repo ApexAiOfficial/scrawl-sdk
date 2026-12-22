@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -37,6 +37,7 @@ from ._errors import (
     code_of,
     error_for,
     never_retry,
+    scrub_key,
 )
 from . import _local_fetch as _local
 from ._objects import ScrawlObject, wrap
@@ -44,6 +45,8 @@ from ._version import __version__
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8088"      # loopback; set SCRAWL_BASE_URL to your Scrawl endpoint
 RETRY_STATUSES = frozenset({429, 502, 503, 504})
+REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+REDIRECT_REFUSED = "redirect_refused"           # an SDK-only code, like local fetch's: not in the API's catalogue
 _LIST_KEYS = ("datasets", "versions", "jobs", "entries", "records", "results", "items", "assets", "skipped",
               "pages", "curations")
 _ASSETS_ACTIVE = frozenset({"pending", "running"})
@@ -52,6 +55,9 @@ _JOBS_ACTIVE = frozenset({"PENDING", "RUNNING"})
 #: the upper case from older ones. The SDK's own logic (the waits, the CLI's exit codes) reads either spelling.
 #: What an API key may contain: visible ASCII, the characters an HTTP header value can carry as a token.
 _KEY_CHARS = re.compile(r"[\x21-\x7e]+")
+#: The fields of a successful answer that say what went wrong, as text or as details.
+ERROR_FIELDS = frozenset({"error", "errors", "error_message", "last_error", "warning", "warnings", "reason", "message",
+                          "detail", "details"})
 
 
 @dataclass(frozen=True)
@@ -523,6 +529,20 @@ def _check_base_url(base_url: str, allow_insecure_http: bool) -> None:
                           "(or allow_insecure_http=True / SCRAWL_ALLOW_INSECURE_HTTP=1 on a trusted network)")
 
 
+def _new_http_client(kind: Any, timeout: float) -> Any:
+    """An ``httpx`` client (KIND), which reads the environment's proxy settings: a SOCKS one needs ``socksio``."""
+    try:
+        return kind(timeout=timeout)
+    except ImportError as exc:
+        if "socks" not in str(exc).lower():
+            raise
+    # Outside the handler, so httpx's own text (which names no setting of yours) is not chained to this error.
+    raise ConfigurationError(
+        "Your environment sets a SOCKS proxy (ALL_PROXY, HTTPS_PROXY or HTTP_PROXY), and SOCKS support is not "
+        "installed. Install it with: python -m pip install \"httpx[socks]\" (the scrawl-sdk[socks] extra), or unset the "
+        "proxy variable, or pass your own http_client")
+
+
 def _json_body(response: httpx.Response) -> Any:
     try:
         return response.json()
@@ -562,12 +582,13 @@ class _Transport:
             headers["Idempotency-Key"] = request.idempotency_key
         return headers
 
+    def scrub(self, value: Any) -> Any:
+        """VALUE with the API key replaced by ``***`` in every string it holds (also in a mapping's keys)."""
+        return scrub_key(value, self.api_key)
+
     def failure(self, exc: httpx.HTTPError) -> ScrawlError:
         """The error for a request that got no response, with the API key scrubbed from the library's text."""
-        text = str(exc)
-        if self.api_key:                                 # as text, and as the repr of the header's bytes
-            for form in {self.api_key, repr(self.api_key.encode("utf-8", "replace"))[2:-1]}:
-                text = text.replace(form, "***")
+        text = self.scrub(str(exc))
         if isinstance(exc, httpx.TimeoutException):
             return APITimeoutError(f"Request timed out: {text}")
         return APIConnectionError(f"Connection failed: {text}")
@@ -612,13 +633,36 @@ class _Transport:
             return min(retry_after, 60.0)
         return min(0.5 * (2 ** attempt) + random.uniform(0, 0.25), 20.0)
 
+    def redirect_refusal(self, response: httpx.Response) -> ScrawlError:
+        """The error for a redirect answer: its status and the origin it points at, never the target's path or query
+        (they may carry a token). The TypeScript SDK's error for the same answer is the same."""
+        origin = None
+        location = response.headers.get("Location")
+        if location:
+            try:
+                target = urlsplit(urljoin(self.base_url + "/", location))
+                host, port = target.hostname, target.port
+            except ValueError:                           # an unusable Location header: say so, quote nothing
+                host, port = None, None
+            if host and target.scheme in ("http", "https"):
+                name = f"[{host}]" if ":" in host else host
+                origin = self.scrub(f"{target.scheme}://{name}" + (f":{port}" if port else ""))
+        where = f"to {origin}" if origin else "to an address this client cannot read"
+        return ScrawlError(
+            f"The API answered {response.status_code}, redirecting {where}; the client does not follow redirects, so the "
+            "request, its API key and its body were not re-sent there. base_url must be the API's final address",
+            status=response.status_code, code=REDIRECT_REFUSED, details={"origin": origin} if origin else None)
+
     def decode(self, request: _Request, response: httpx.Response) -> Any:
+        if response.status_code in REDIRECT_STATUSES:
+            raise self.redirect_refusal(response)
+        request_id = self.scrub(response.headers.get("X-Request-ID"))
         if response.status_code >= 400:
             try:
                 body = response.json()
             except ValueError:
-                body = {"detail": response.text[:500]}
-            raise error_for(response.status_code, body, request_id=response.headers.get("X-Request-ID"),
+                body = {"detail": self.scrub(response.text)[:500]}     # scrubbed first: a cut key is still a key
+            raise error_for(response.status_code, self.scrub(body), request_id=request_id,
                             retry_after=_retry_after(response))
         if request.raw:
             return response.content
@@ -628,8 +672,20 @@ class _Transport:
             data = response.json()
         except ValueError:
             raise ScrawlError("The API returned a response that is not JSON", status=response.status_code,
-                              request_id=response.headers.get("X-Request-ID")) from None
-        return _with_job_defaults(request, _check_engine(request, wrap(data)))
+                              request_id=request_id) from None
+        return _with_job_defaults(request, _check_engine(request, wrap(self.scrub_errors(data))))
+
+    def scrub_errors(self, value: Any) -> Any:
+        """A successful answer with the API key scrubbed from its error texts only (``ERROR_FIELDS``: a failed job's
+        ``error``, a skipped page's ``reason``...); everything else stays exactly as the API sent it."""
+        if not self.api_key:
+            return value
+        if isinstance(value, dict):
+            return {key: self.scrub(item) if key in ERROR_FIELDS else self.scrub_errors(item)
+                    for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.scrub_errors(item) for item in value]
+        return value
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -663,7 +719,7 @@ class Scrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.Client | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or httpx.Client(timeout=timeout)
+        self._http = http_client or _new_http_client(httpx.Client, timeout)
         self.base_url = self._t.base_url
 
     def __enter__(self) -> Scrawl:
@@ -686,7 +742,7 @@ class Scrawl(_Endpoints):
         one): never the one that carries your Scrawl API key. A redirect from https to http is never followed; with your
         own ``fetch_client`` a redirect to another host is not either. OPTIONS are ``scrape_local``'s.
         """
-        client = fetch_client or httpx.Client(timeout=self._t.timeout)
+        client = fetch_client or _new_http_client(httpx.Client, self._t.timeout)
         try:
             page = _local.fetch(client, url, respect_robots=respect_robots, max_redirects=max_redirects,
                                 max_bytes=max_bytes, same_host_only=fetch_client is not None,
@@ -781,7 +837,7 @@ class AsyncScrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.AsyncClient | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or httpx.AsyncClient(timeout=timeout)
+        self._http = http_client or _new_http_client(httpx.AsyncClient, timeout)
         self.base_url = self._t.base_url
 
     async def __aenter__(self) -> AsyncScrawl:
@@ -799,7 +855,7 @@ class AsyncScrawl(_Endpoints):
                           fetch_client: httpx.AsyncClient | None = None, allow_link_local: bool = False,
                           **options: Any) -> Any:
         """``Scrawl.local_fetch``, async: fetch URL from your own machine, then have Scrawl render it."""
-        client = fetch_client or httpx.AsyncClient(timeout=self._t.timeout)
+        client = fetch_client or _new_http_client(httpx.AsyncClient, self._t.timeout)
         try:
             page = await _local.afetch(client, url, respect_robots=respect_robots, max_redirects=max_redirects,
                                        max_bytes=max_bytes, same_host_only=fetch_client is not None,

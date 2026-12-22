@@ -18,6 +18,9 @@ export const DEFAULT_BASE_URL = "http://127.0.0.1:8088"; // loopback; set SCRAWL
 const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const REDIRECT_REFUSED = "redirect_refused";       // an SDK-only code, like local fetch's: not in the API's catalogue
+// The fields of a successful answer that say what went wrong, as text or as details.
+const ERROR_FIELDS = new Set(["error", "errors", "error_message", "last_error", "warning", "warnings", "reason", "message",
+  "detail", "details"]);
 const LIST_KEYS = ["datasets", "versions", "jobs", "entries", "records", "results", "items", "assets", "skipped",
   "pages", "curations"];
 const ASSETS_ACTIVE = new Set(["pending", "running"]);
@@ -621,8 +624,7 @@ export class Scrawl {
 
   /** A library's error text with the API key replaced: some quote the header value they refused. */
   _scrub(text) {
-    const apiKey = API_KEYS.get(this);
-    return apiKey ? String(text).replaceAll(apiKey, "***") : String(text);
+    return scrubKey(String(text), API_KEYS.get(this));
   }
 
   /**
@@ -696,7 +698,7 @@ export class Scrawl {
         continue;
       }
       const canRetry = (method === "GET" || keyed) && attempt < this.maxRetries;
-      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw);
+      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, API_KEYS.get(this));
       if (error && !canRetry) throw error;
       await this._sleep(this._delay(attempt, response));
     }
@@ -752,22 +754,49 @@ function waitFor(deadline) {
   return Math.trunc(Math.min(60, Math.max(1, (deadline - Date.now()) / 1000)));
 }
 
-function decode(response, raw) {
-  const requestId = response.headers?.get("x-request-id") ?? null;
+function decode(response, raw, apiKey) {
+  const requestId = scrubKey(response.headers?.get("x-request-id") ?? null, apiKey);
   if (response.status >= 400) {
     let body;
     try {
       body = JSON.parse(response.body);
     } catch {
-      body = { detail: String(response.body).slice(0, 500) };
+      body = { detail: scrubKey(String(response.body), apiKey).slice(0, 500) };   // scrubbed first: a cut key is still a key
     }
-    throw errorFor(response.status, body, { requestId, retryAfter: retryAfterSeconds(response.headers) });
+    throw errorFor(response.status, scrubKey(body, apiKey), { requestId, retryAfter: retryAfterSeconds(response.headers) });
   }
   if (raw) return response.body;
   if (response.status === 204 || !response.body) return null;
+  let data;
   try {
-    return JSON.parse(response.body);
+    data = JSON.parse(response.body);
   } catch {
     throw new ScrawlError("The API returned a response that is not JSON", { status: response.status, requestId });
   }
+  return scrubErrors(data, apiKey);
+}
+
+/**
+ * VALUE with the API key replaced by `***` in every string it holds, an object's keys included. Also the key's
+ * percent-encoded form: a server may quote either.
+ */
+function scrubKey(value, apiKey) {
+  if (!apiKey) return value;
+  if (typeof value === "string") return value.replaceAll(encodeURIComponent(apiKey), "***").replaceAll(apiKey, "***");
+  if (Array.isArray(value)) return value.map((item) => scrubKey(item, apiKey));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [scrubKey(key, apiKey), scrubKey(item, apiKey)]));
+  }
+  return value;
+}
+
+/**
+ * A successful answer with the API key scrubbed from its error texts only (`ERROR_FIELDS`: a failed job's `error`, a
+ * skipped page's `reason`...); everything else stays exactly as the API sent it.
+ */
+function scrubErrors(value, apiKey) {
+  if (!apiKey || !value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => scrubErrors(item, apiKey));
+  return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+    [key, ERROR_FIELDS.has(key) ? scrubKey(item, apiKey) : scrubErrors(item, apiKey)]));
 }

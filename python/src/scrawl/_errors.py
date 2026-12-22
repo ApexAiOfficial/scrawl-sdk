@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
+from urllib.parse import quote
 
 
 class ErrorCode(str, Enum):
@@ -150,6 +151,25 @@ def code_of(body: Any) -> str | None:
     envelope = body.get("error")
     code = envelope.get("code") if isinstance(envelope, dict) else body.get("code")
     return code if isinstance(code, str) else None
+
+
+def scrub_key(value: Any, api_key: str | None) -> Any:
+    """VALUE with API_KEY replaced by ``***`` in every string it holds, a mapping's keys included.
+
+    Also the key's percent-encoded form and the repr of its bytes: a server or a library may quote either.
+    """
+    if not api_key:
+        return value
+    if isinstance(value, str):
+        for form in sorted({api_key, quote(api_key, safe=""), repr(api_key.encode("utf-8", "replace"))[2:-1]},
+                           key=len, reverse=True):
+            value = value.replace(form, "***")
+        return value
+    if isinstance(value, dict):
+        return {scrub_key(key, api_key): scrub_key(item, api_key) for key, item in dict.items(value)}
+    if isinstance(value, (list, tuple)):
+        return [scrub_key(item, api_key) for item in value]
+    return value
 
 
 class ScrawlError(Exception):

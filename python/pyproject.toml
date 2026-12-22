@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scrawl-sdk"
-version = "0.1.5"
+version = "0.1.6"
 description = "Official Python SDK and CLI for Scrawl: URL to Markdown or structured JSON, site maps, batches, crawls into versioned datasets"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+socks = ["httpx[socks]>=0.27,<1"]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
 
 [project.urls]

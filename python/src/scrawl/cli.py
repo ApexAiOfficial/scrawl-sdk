@@ -26,6 +26,7 @@ import re
 import sys
 import time
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import urlsplit
@@ -39,6 +40,7 @@ from ._errors import (
     PermissionDeniedError,
     ScrawlError,
 )
+from ._errors import scrub_key
 from ._objects import unwrap
 from ._version import __version__
 
@@ -82,13 +84,25 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
+#: The API key this run uses: nothing the CLI prints may repeat it, whatever a server sends back.
+_api_key: ContextVar[str | None] = ContextVar("scrawl_cli_api_key", default=None)
+#: A real key is far longer; masking a dummy such as "test" would garble ordinary output.
+_MIN_MASKED_KEY = 8
+
+
+def _mask_key(value: Any) -> Any:
+    key = _api_key.get()
+    return scrub_key(value, key) if key and len(key) >= _MIN_MASKED_KEY else value
+
+
 def _safe(text: str) -> str:
-    return _CONTROL.sub("", text)
+    # Masked again once the control characters are gone: they could have split the key.
+    return _mask_key(_CONTROL.sub("", _mask_key(text)))
 
 
 def _json(value: Any) -> str:
     """Indented JSON with every terminal control character escaped (still the same JSON)."""
-    text = json.dumps(value, indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
+    text = json.dumps(_mask_key(unwrap(value)), indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
     return _C1.sub(lambda match: f"\\u{ord(match.group()):04x}", text)  # only ever inside strings: valid JSON
 
 
@@ -1287,6 +1301,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
     """Run the CLI; returns the exit code."""
     args = build_parser().parse_args(argv)
+    _api_key.set(client._t.api_key if client else (os.environ.get("SCRAWL_API_KEY") or "").strip() or None)
     try:
         if args.handler is _cmd_doctor:
             return _cmd_doctor(client, args)
