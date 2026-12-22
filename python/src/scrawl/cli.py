@@ -40,8 +40,8 @@ from ._errors import (
     PermissionDeniedError,
     ScrawlError,
 )
-from ._errors import scrub_key
 from ._objects import unwrap
+from ._scrub import KeyScrubber
 from ._version import __version__
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFIG, EXIT_PENDING, EXIT_ERROR = 0, 1, 2, 3, 4, 5
@@ -84,25 +84,17 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
-#: The API key this run uses: nothing the CLI prints may repeat it, whatever a server sends back.
-_api_key: ContextVar[str | None] = ContextVar("scrawl_cli_api_key", default=None)
-#: A real key is far longer; masking a dummy such as "test" would garble ordinary output.
-_MIN_MASKED_KEY = 8
-
-
-def _mask_key(value: Any) -> Any:
-    key = _api_key.get()
-    return scrub_key(value, key) if key and len(key) >= _MIN_MASKED_KEY else value
+#: Masks the API key this run uses: nothing the CLI prints may repeat it, whatever a server sends back.
+_scrubber: ContextVar[KeyScrubber] = ContextVar("scrawl_cli_scrubber", default=KeyScrubber(None))
 
 
 def _safe(text: str) -> str:
-    # Masked again once the control characters are gone: they could have split the key.
-    return _mask_key(_CONTROL.sub("", _mask_key(text)))
+    return _CONTROL.sub("", _scrubber.get().output(text))
 
 
 def _json(value: Any) -> str:
     """Indented JSON with every terminal control character escaped (still the same JSON)."""
-    text = json.dumps(_mask_key(unwrap(value)), indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
+    text = json.dumps(_scrubber.get().output(unwrap(value)), indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
     return _C1.sub(lambda match: f"\\u{ord(match.group()):04x}", text)  # only ever inside strings: valid JSON
 
 
@@ -409,7 +401,8 @@ def _write_new_file(target: Path, data: bytes) -> None:
 
 def _clean_name(name: Any, fallback: str) -> str:
     """A page- or server-supplied name reduced to ``[A-Za-z0-9._-]``, no directory, no leading dot."""
-    base = _NAME_CONTROL.sub("", str(name or "")).replace("\\", "/").rsplit("/", 1)[-1]
+    name = _scrubber.get().output(str(name or ""))           # before the cut below: a cut key is still a key
+    base = _NAME_CONTROL.sub("", name).replace("\\", "/").rsplit("/", 1)[-1]
     return _UNSAFE_NAME.sub("_", base)[:120].lstrip(".") or fallback
 
 
@@ -424,7 +417,7 @@ def _asset_path(root: Path, item: Any) -> Path:
     """``DIR/<class>/<asset_id[:12]>-<basename>``: page-supplied names never pick a directory or a device."""
     folder = item.get("asset_class") if item.get("asset_class") in ASSET_CLASSES else "other"
     base = _clean_name(item.get("filename"), "asset")
-    prefix = _UNSAFE_NAME.sub("", str(item.get("asset_id") or "")[:12]).lstrip(".-") or "asset"
+    prefix = _UNSAFE_NAME.sub("", _scrubber.get().output(str(item.get("asset_id") or ""))[:12]).lstrip(".-") or "asset"
     return _inside(root, root / folder / f"{prefix}-{base}")
 
 
@@ -833,7 +826,7 @@ def _cmd_doctor(client: Scrawl | None, args: argparse.Namespace) -> int:
     try:
         client = client or Scrawl()
     except ConfigurationError as exc:
-        add("base_url", "fail", str(exc))
+        add("proxy_env" if "HTTPS_PROXY" in str(exc) else "base_url", "fail", str(exc))
         return _doctor_report(checks, os.environ.get("SCRAWL_BASE_URL"), args.json, EXIT_CONFIG)
     try:
         return _doctor_checks(client, add, checks, args)
@@ -1301,7 +1294,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
     """Run the CLI; returns the exit code."""
     args = build_parser().parse_args(argv)
-    _api_key.set(client._t.api_key if client else (os.environ.get("SCRAWL_API_KEY") or "").strip() or None)
+    _scrubber.set(client._t.scrubber if client else
+                  KeyScrubber((os.environ.get("SCRAWL_API_KEY") or "").strip()))
     try:
         if args.handler is _cmd_doctor:
             return _cmd_doctor(client, args)
