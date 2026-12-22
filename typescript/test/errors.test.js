@@ -144,3 +144,54 @@ test("a failed result never shows the API key, and content is what the API sent"
   assert.equal(job.items[0].error, "***");
   assert.equal(job.markdown, markdown);
 });
+
+for (const [name, detail] of Object.entries({
+  "in capitals": ECHOED.toUpperCase(), "percent-encoded in lower case": encodeURIComponent(ECHOED).toLowerCase(),
+  "split by a line break": `${ECHOED.slice(0, 9)}\n${ECHOED.slice(9)}`,
+})) {
+  test(`an error never shows the API key: ${name}`, async () => {
+    const { client } = makeClient([{ status: 401, body: { detail: `bad key ${detail}` } }], { apiKey: ECHOED });
+    const error = await client.getJob("j1").catch((exc) => exc);
+    assert.equal(error.message, "bad key ***");
+  });
+}
+
+test("a redirect to a host named after the key does not show it", async () => {
+  const apiKey = "sk_LiveMarker0123456789abcdef";
+  const { client } = makeClient([() => new Response(null, { status: 302, headers: { Location: `https://${apiKey}.example/` } })],
+    { apiKey });
+  const error = await client.getJob("j1").catch((exc) => exc);
+  assert.equal(error.code, "redirect_refused");
+  assert.ok(!everythingShown(error).toLowerCase().includes(apiKey.toLowerCase()));
+});
+
+test("the engine a downgraded render names never shows the API key", async () => {
+  const { client } = makeClient([{ body: { status: "completed", engine: ECHOED } }], { apiKey: ECHOED });
+  const error = await client.scrape("https://e.example/", { engine: "browser" }).catch((exc) => exc);
+  assert.equal(error.code, "render_not_supported");
+  assert.ok(!everythingShown(error).includes(ECHOED));
+});
+
+test("every error text of a result is masked, and your data is never changed", async () => {
+  for (const field of ["failure_reason", "index_error", "hint", "block_reason", "skip_reason", "partial_reason", "stop_reason",
+    "error_code", "error_kind", "last_error", "reason"]) {
+    const { client } = makeClient([{ body: { pages: [{ [field]: `refused ${ECHOED}` }] } }], { apiKey: ECHOED });
+    assert.equal((await client.getJob("j1")).pages[0][field], "refused ***", field);
+  }
+  const answer = { json: { details: ECHOED }, data: [{ message: ECHOED }], records: [{ record: { error: ECHOED } }],
+    markdown: ECHOED, metadata: { reason: ECHOED } };
+  const { client } = makeClient([{ body: answer }], { apiKey: ECHOED });
+  assert.deepEqual(await client.getDataset("d1"), answer);
+  const dummy = makeClient([{ body: { message: "the latest test" } }], { apiKey: "test" });
+  assert.equal((await dummy.client.getJob("j1")).message, "the latest test");
+});
+
+test("deeply nested answers and a key no header can carry do not crash the masking", async () => {
+  const deep = (depth) => `{"detail":${"[".repeat(depth)}1${"]".repeat(depth)}}`;
+  const failed = makeClient([{ status: 401, body: deep(3000) }], { apiKey: ECHOED });
+  assert.ok(await failed.client.getJob("j1").catch((exc) => exc) instanceof AuthenticationError);
+  const { client } = makeClient([{ body: deep(3000).replace("detail", "nested") }], { apiKey: ECHOED });
+  assert.ok((await client.getJob("j1")).nested);
+  const odd = makeClient([{ body: { status: "ok" }, headers: { "X-Request-ID": "r1" } }], { apiKey: "sk_abcdefgh\ud800123" });
+  assert.equal((await odd.client.health()).status, "ok");
+});

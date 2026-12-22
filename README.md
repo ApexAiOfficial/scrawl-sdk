@@ -103,10 +103,12 @@ pip downloads `httpx` from PyPI as usual, and, when it builds from source, the `
 
 **Behind a SOCKS proxy.** The client uses the proxy that your environment sets (`ALL_PROXY`, `HTTPS_PROXY`). A
 `socks5://` one needs an extra package; without it the client stops with a `ConfigurationError` that says so. Install
-the `socks` extra:
+the `socks` extra. pip cannot use a SOCKS proxy without that package either, so this command leaves the proxy variables
+out; if you have no direct connection, use an HTTP proxy or a package mirror for it:
 
 ```bash
-python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl"
+env -u ALL_PROXY -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u https_proxy -u http_proxy \
+  python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl"
 ```
 
 To leave the proxy out for one client, pass your own: `Scrawl(http_client=httpx.Client(trust_env=False, timeout=90))`.
@@ -495,7 +497,7 @@ items: after `batch_scrape(..., engine="browser")`, compare each finished item's
 
 Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError` or one of its subclasses, carrying
 `status`, `code` (the API's stable machine code), `message`, `request_id` / `requestId`, `details`, and
-`retry_after` / `retryAfter` when the response supplied `Retry-After`. Messages never contain your API key.
+`retry_after` / `retryAfter` when the response supplied `Retry-After`. If an answer repeats your API key, the error shows `***` in its place.
 
 | HTTP status | Class (both SDKs) | Typical codes |
 | --- | --- | --- |
@@ -509,7 +511,7 @@ Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError` o
 | 429 | `RateLimitError` (with `retry_after` / `retryAfter`) | `rate_limited`, `too_many_active_jobs` |
 | 5xx | `ServerError` (with `retry_after` / `retryAfter` when supplied) | `internal_error`, `submission_failed`, `ai_*`, `unavailable`, `browser_unavailable` |
 | no response | `APIConnectionError`, `APITimeoutError` | network, DNS, TLS, timeout |
-| not sent | `ConfigurationError` | no API key, a key an HTTP header cannot carry, or an unusable base URL |
+| not sent | `ConfigurationError` | no API key, a key an HTTP header cannot carry, an unusable base URL, or (Python) a proxy in the environment that the client cannot use |
 
 Compare codes with the `ErrorCode` constants; `code` stays a plain string, so a code that Scrawl adds later is
 still readable. Every code, with its status, retryability and meaning, is in [docs/errors.md](docs/errors.md).

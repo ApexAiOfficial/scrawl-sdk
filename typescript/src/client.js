@@ -161,7 +161,7 @@ export class Scrawl {
     const json = clean({ url, formats: formats || ["markdown"], schema, instruction, profile,
       wait_seconds: this._serverWait(waitSeconds), engine, wait_for_ms: waitForMs,
       only_main_content: onlyMainContent, include_tags: includeTags, exclude_tags: excludeTags });
-    return checkEngine(engine,
+    return checkEngine(SCRUBBERS.get(this), engine,
       await this._call({ method: "POST", path: "/v1/scrape", json, idempotencyKey: newKey(idempotencyKey) }));
   }
 
@@ -203,13 +203,13 @@ export class Scrawl {
   async scrapeResult(jobId, { waitSeconds = 0, formats, engine } = {}) {
     const params = { wait_seconds: this._serverWait(waitSeconds) || undefined,
       formats: formats?.length ? formats.join(",") : undefined };
-    return checkEngine(engine, await this._call({ method: "GET", path: `/v1/scrape/${seg(jobId)}/content`, params }));
+    return checkEngine(SCRUBBERS.get(this), engine, await this._call({ method: "GET", path: `/v1/scrape/${seg(jobId)}/content`, params }));
   }
 
   /** Same-host URLs of a site: the start page's links plus its sitemap (`engine` as for `scrape`). */
   async map(url, { limit = 100, waitSeconds = 30, engine, waitForMs, idempotencyKey } = {}) {
     const json = { url, limit, wait_seconds: this._serverWait(waitSeconds), ...clean({ engine, wait_for_ms: waitForMs }) };
-    return checkEngine(engine,
+    return checkEngine(SCRUBBERS.get(this), engine,
       await this._call({ method: "POST", path: "/v1/map", json, idempotencyKey: newKey(idempotencyKey) }));
   }
 
@@ -725,11 +725,11 @@ export class Scrawl {
 
 /** RESULT with an upper-case job status (an older server's) in the lower case: top level, `jobs` and `versions`. */
 /** The downgrade guard: `browser` was asked for, but a finished result says another engine rendered it. */
-function checkEngine(requested, result) {
+function checkEngine(scrubber, requested, result) {
   if (requested === "browser" && result && (result.status === "completed" || result.status === "failed")
       && result.engine !== "browser") {
     throw new ScrawlError("The server did not render this page in a browser (it may predate the browser engine)",
-      { code: ErrorCode.RENDER_NOT_SUPPORTED, details: { engine: result.engine ?? null } });
+      { code: ErrorCode.RENDER_NOT_SUPPORTED, details: { engine: scrubber.all(result.engine ?? null) } });
   }
   return result;
 }

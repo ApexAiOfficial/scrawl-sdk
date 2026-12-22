@@ -6,7 +6,7 @@ Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError`. 
 | --- | --- | --- | --- |
 | HTTP status | `status` | `status` | `None`/`null` when no response arrived |
 | Code | `code` | `code` | The API's stable machine code, a plain string (see the table below) |
-| Message | `message` | `message` | Human-readable; never contains your API key |
+| Message | `message` | `message` | Human-readable; if the answer repeats your API key, it shows `***` instead |
 | Request ID | `request_id` | `requestId` | From the `X-Request-ID` header, else from the error body; quote it when you report a problem |
 | Details | `details` | `details` | Extra structure, e.g. the fields a 422 rejected |
 | Retry after | `retry_after` | `retryAfter` | Seconds, on any error whose response supplied `Retry-After` |
@@ -30,9 +30,16 @@ server is still readable by an older SDK.
 | 5xx | `ServerError` | `internal_error`, `submission_failed`, `ai_*`, `unavailable`, `browser_unavailable` |
 | other | `ScrawlError` | anything else |
 | none | `APIConnectionError`, `APITimeoutError` | no response: network, DNS, TLS, timeout |
-| none | `ConfigurationError` | no API key, a key an HTTP header cannot carry, or an unusable base URL; nothing was sent |
+| none | `ConfigurationError` | no API key, a key an HTTP header cannot carry, an unusable base URL, or (Python) a proxy in the environment that the client cannot use; nothing was sent |
 
 All classes subclass `ScrawlError`; `APITimeoutError` subclasses `APIConnectionError`.
+
+## Redirects
+
+The SDKs never follow a redirect, so a request's body and your API key are never re-sent to another address. A 301, 302,
+303, 307 or 308 answer is a `ScrawlError` whose `code` is `redirect_refused`; like `render_not_supported`, the SDK
+raises it, not the API. It is never retried. The message names the status and only the origin the redirect points at. Set
+`base_url` / `baseUrl` (or `SCRAWL_BASE_URL`) to the API's final address.
 
 ## Retries
 
