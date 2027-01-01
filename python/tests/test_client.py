@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Iterator
+from typing import Any
 
 import httpx
 import pytest
 from conftest import Recorder, body, make_async_client, make_client
 
 from scrawl import (
+    APITimeoutError,
     AsyncScrawl,
     ConfigurationError,
+    ConflictError,
     RateLimitError,
     Scrawl,
     ScrawlError,
+    ScrawlObject,
     ServerError,
     ValidationError,
 )
@@ -256,6 +262,88 @@ def test_a_keyed_retry_that_meets_its_running_first_attempt_waits_for_the_replay
     assert client.scrape("https://e.example", wait_seconds=10).status == "completed"
     assert len(sent) == 4 and len({r.headers["Idempotency-Key"] for r in sent}) == 1
     assert all(seconds >= 1.0 for seconds in slept[1:])
+
+
+def _two_failures_around_a_wait(*more: Any) -> list[Any]:
+    """A timeout, the first attempt found still running twice, then a proxy's 503: two failures, so two retries."""
+    busy = {"error": {"code": "conflict", "message": "still in progress"}}
+    return [httpx.ReadTimeout("timed out"), httpx.Response(409, json=busy), httpx.Response(409, json=busy),
+            httpx.Response(503, text="<html>"), *more,
+            httpx.Response(200, json={"job_id": "j1", "status": "completed", "url": "https://e.example"})]
+
+
+def test_waiting_for_a_running_first_attempt_does_not_use_up_the_retries(monkeypatch) -> None:
+    client, sent, _ = _scripted(_two_failures_around_a_wait(), monkeypatch)
+    assert client.scrape("https://e.example").status == "completed"
+    assert len(sent) == 5 and len({r.headers["Idempotency-Key"] for r in sent}) == 1
+    client, sent, _ = _scripted(_two_failures_around_a_wait(httpx.Response(503, text="<html>")), monkeypatch)
+    with pytest.raises(ServerError):                                     # a third failure is still one too many
+        client.scrape("https://e.example")
+    assert len(sent) == 5
+
+
+async def test_the_async_client_keeps_its_retries_while_it_waits_too(monkeypatch) -> None:
+    replies, keys = _two_failures_around_a_wait(), set()
+
+    async def no_sleep(seconds: float) -> None:
+        pass
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        keys.add(request.headers["Idempotency-Key"])
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr("scrawl._client.asyncio.sleep", no_sleep)
+    async with make_async_client(handler) as client:
+        assert (await client.scrape("https://e.example")).status == "completed"
+    assert not replies and len(keys) == 1
+
+
+def test_waiting_for_a_running_first_attempt_ends_at_its_deadline(monkeypatch) -> None:
+    clock = [1000.0]
+    client, sent, _ = _scripted([httpx.Response(409, json={"error": {"code": "conflict", "message": "running"}})],
+                                monkeypatch)
+    monkeypatch.setattr("scrawl._client.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("scrawl._client.time.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(ScrawlError) as caught:
+        client.scrape("https://e.example", wait_seconds=10)
+    assert caught.value.code == "conflict" and 25.0 <= clock[0] - 1000.0 < 30.0 and len(sent) > 3
+
+
+async def test_waiting_for_a_running_first_attempt_never_sends_after_its_deadline(monkeypatch) -> None:
+    real, ahead, sent = time.monotonic, [0.0], []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(409, headers={"Retry-After": "60"},
+                              json={"error": {"code": "conflict", "message": "still in progress"}})
+
+    async def sleep(seconds: float) -> None:
+        ahead[0] += seconds
+
+    monkeypatch.setattr("scrawl._client.time.monotonic", lambda: real() + ahead[0])
+    monkeypatch.setattr("scrawl._client.time.sleep", lambda seconds: ahead.__setitem__(0, ahead[0] + seconds))
+    monkeypatch.setattr("scrawl._client.asyncio.sleep", sleep)
+    with pytest.raises(ConflictError):
+        make_client(handler).scrape("https://e.example", wait_seconds=10)
+    assert len(sent) == 1 and ahead[0] <= 25.0                           # wait_seconds and 15 s more, not Retry-After's 60
+    ahead[0] = 0.0
+    async with make_async_client(handler) as client:
+        with pytest.raises(ConflictError):
+            await client.scrape("https://e.example", wait_seconds=10)
+    assert len(sent) == 2 and ahead[0] <= 25.0
+
+
+def test_a_timeout_while_reading_an_error_is_a_timeout() -> None:
+    class Stalled(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b'{"error":'
+            raise httpx.ReadTimeout("timed out")
+
+    with pytest.raises(APITimeoutError):
+        make_client(lambda request: httpx.Response(503, stream=Stalled()), max_retries=0).get_job("j1")
 
 
 def test_scrawls_own_5xx_on_a_keyed_submit_is_final_but_a_proxys_is_retried(monkeypatch) -> None:
@@ -566,3 +654,59 @@ def test_a_success_body_that_is_not_json_is_a_scrawl_error() -> None:
     with pytest.raises(ScrawlError, match="not JSON") as caught:
         make_client(rec).list_jobs()
     assert caught.value.status == 200 and caught.value.request_id == "rq9"
+
+
+# -- deeply nested answers -----------------------------------------------------------------------------
+
+def _nested(depth: int) -> str:
+    return '{"a":[' * depth + "1" + "]}" * depth
+
+
+def test_a_deeply_nested_answer_is_read_or_refused_with_a_clear_error(capsys) -> None:
+    from scrawl._objects import unwrap, wrap
+    from scrawl.cli import main
+
+    deep: Any = 1
+    for _ in range(50_000):
+        deep = {"a": [deep, {"b": 2}]}
+    wrapped = wrap(deep)                                                 # no depth is too deep for the copy itself
+    assert isinstance(wrapped, ScrawlObject) and wrapped.a[1].b == 2 and wrapped.a[0].a[1].b == 2
+    plain = unwrap(wrapped)
+    assert type(plain) is dict and type(plain["a"][0]) is dict
+    while isinstance(deep, dict):                                        # equal all the way down
+        assert plain["a"][1] == deep["a"][1]
+        deep, plain = deep["a"][0], plain["a"][0]
+
+    for depth in (600, 100_000):                                         # 1,200 levels; more than any parser reads
+        for status in (200, 502):
+            client = make_client(Recorder(httpx.Response(status, text=_nested(depth))), max_retries=0)
+            try:
+                assert client.get_dataset("d").a[0].a is not None
+            except ScrawlError as error:
+                assert error.status == status and len(str(error)) < 600
+            assert main(["datasets", "get", "d"], client=make_client(
+                Recorder(httpx.Response(status, text=_nested(depth))), max_retries=0)) in (0, 5)
+            shown = capsys.readouterr()
+            assert bool(shown.out) != shown.err.startswith("error: ")
+
+
+# -- closing ------------------------------------------------------------------------------------------
+
+async def test_close_leaves_your_own_http_client_open_and_closes_ours() -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "ok"}))
+    with httpx.Client(transport=transport) as shared:
+        with Scrawl("k", base_url="https://api.test", http_client=shared) as client:
+            client.health()
+        client.close()
+        assert not shared.is_closed
+        assert Scrawl("k", base_url="https://api.test", http_client=shared).health().status == "ok"     # still usable
+    async with httpx.AsyncClient(transport=transport) as shared_async:
+        async with AsyncScrawl("k", base_url="https://api.test", http_client=shared_async) as async_client:
+            await async_client.health()
+        assert not shared_async.is_closed
+    with Scrawl("k", base_url="https://api.test") as client:
+        assert not client._http.is_closed
+    assert client._http.is_closed
+    async with AsyncScrawl("k", base_url="https://api.test") as async_client:
+        pass
+    assert async_client._http.is_closed

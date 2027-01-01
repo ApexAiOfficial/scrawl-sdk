@@ -13,7 +13,7 @@ Scrawl and the SDKs from drifting apart.
 | `apexapi_errors.json` | The error catalogue: every error code with its HTTP status, whether it is retryable, its description and where it appears |
 | `apexapi_scopes.json` | The API key scopes, the scope each route and MCP tool needs, and the requests that need more (for reference: [authentication](authentication.md#scopes) documents them, and no gate reads this file) |
 | `mcp_tools.json`, `mcp_resources.json` | Scrawl's MCP tools and resources (for reference; the SDKs do not use MCP) |
-| `MANIFEST.json` | SHA-256 and size of every file, the backend version it came from, and the **contract digest** |
+| `MANIFEST.json` | SHA-256 and size of every file, the **contract digest**, and the backend version when the exported bundle names one (`unknown` when it does not) |
 
 The contract digest is the SHA-256 of the `sha256sum` listing of the files, sorted by name, so anyone can
 recompute it:
@@ -53,8 +53,11 @@ from it and the catalogue.
   TypeScript runs the same script).
 - **The CLI.** Every covered operation has a CLI command that reaches it, checked against an in-memory fake API
   (`tools/fake_apexapi.py`) that validates each request against the contract and each of its own answers
-  against the response schemas.
-- **Examples.** Every example in both languages runs to completion against that fake API.
+  against the response schemas: required fields, types and enum values, in nested objects and lists too.
+- **Examples.** Every program in `python/examples` and `typescript/examples` runs to completion against that fake
+  API. So does every Python and JavaScript block of the README, the two packages' READMEs, the
+  [quickstart](quickstart.md) and the [Python](python.md) and [TypeScript](typescript.md) guides. Shell commands and
+  the other pages' blocks are not run.
 - **Error catalogue.** `contracts/apexapi_errors.json` is read strictly: `schema_version` 1, the `fields` and
   `surfaces` glossaries, and an `errors` list of `{code, http_status, retryable, description, surfaces}`. Any
   other shape (a missing or extra key, a wrong type, a duplicate code, an unknown surface) fails the gate, and

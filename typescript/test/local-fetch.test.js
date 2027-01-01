@@ -156,7 +156,7 @@ test("the module says how robots paths are compared", async () => {
   assert.ok(header.includes("percent-encoding normalised") && header.includes("dot segments removed"), header);
 });
 
-// -- the review of kits 0.1.5: robots redirects, bounds, errors, timeouts, uploads ------------------------------------
+// -- robots redirects, bounds, errors, timeouts, uploads -------------------------------------------------------------
 
 function robotsRedirectSite(location) {
   const seen = [];
@@ -203,11 +203,29 @@ test("robots.txt is read up to 500 KiB only", async () => {
 
 test("a network failure or a timeout of the fetch is a ScrawlError", async () => {
   for (const [failure, code] of [[new TypeError("fetch failed"), "fetch_failed"],
-    [Object.assign(new Error("timed out"), { name: "TimeoutError" }), "fetch_timeout"]]) {
+    [Object.assign(new Error("timed out"), { name: "TimeoutError" }), "fetch_timeout"],
+    [new DOMException("stopped by the page", "AbortError"), "fetch_failed"]]) {
     const { client, fetch } = makeClient([]);
     await assert.rejects(client.localFetch("https://members.example/lamp", { resolve: PUBLIC, fetchPage: async () => { throw failure; } }),
       (error) => error.code === code);
     assert.equal(fetch.calls.length, 0);
+  }
+});
+
+test("the fetch is bounded by the client's timeout where AbortSignal.timeout is missing too", async () => {
+  const { timeout } = AbortSignal;
+  try {
+    AbortSignal.timeout = undefined;
+    const { client, fetch } = makeClient([{ body: {} }], { timeoutMs: 20 });
+    const fetchPage = (_url, { signal }) => new Promise((resolve, reject) => {
+      const slow = setTimeout(() => resolve(new Response(PAGE)), 2_000);
+      signal?.addEventListener("abort", () => { clearTimeout(slow); reject(signal.reason); });
+    });
+    await assert.rejects(client.localFetch("https://members.example/lamp", { resolve: PUBLIC, fetchPage }),
+      (error) => error.code === "fetch_timeout");
+    assert.equal(fetch.calls.length, 0);
+  } finally {
+    AbortSignal.timeout = timeout;
   }
 });
 
@@ -245,7 +263,7 @@ test("an empty page is refused before anything is sent, and an overlong type is 
   assert.equal(second.fetch.calls[0].body.content_type, "text/html");
 });
 
-// -- link-local and cloud-metadata destinations are refused by default (L0, 2026-11-27) -----------------------------
+// -- link-local and cloud-metadata destinations are refused by default ------------------------------------------------
 
 const never = async (url) => { throw new Error(`no request may be made: ${url}`); };
 

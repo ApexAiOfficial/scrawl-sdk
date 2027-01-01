@@ -26,6 +26,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, NoReturn
@@ -38,10 +39,11 @@ from ._errors import (
     ConfigurationError,
     NotFoundError,
     PermissionDeniedError,
+    RETRYABLE,
     ScrawlError,
 )
 from ._objects import unwrap
-from ._scrub import KeyScrubber
+from ._scrub import KeyScrubber, mask_strings, url_secrets
 from ._version import __version__
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFIG, EXIT_PENDING, EXIT_ERROR = 0, 1, 2, 3, 4, 5
@@ -84,17 +86,59 @@ class _Parser(argparse.ArgumentParser):
         super().error(message)
 
 
-#: Masks the API key this run uses: nothing the CLI prints may repeat it, whatever a server sends back.
+#: Masks the API key this run uses, and the proxy password or AI key an ``ai`` or ``proxy`` command works with: nothing
+#: the CLI prints may repeat them, whatever a server sends back.
 _scrubber: ContextVar[KeyScrubber] = ContextVar("scrawl_cli_scrubber", default=KeyScrubber(None))
+
+
+def _mask_secrets(*secrets: str) -> None:
+    """Mask SECRETS too, from here to the end of this run."""
+    _scrubber.set(_scrubber.get().with_secrets(*secrets))
+
+
+def _environment_secrets() -> tuple[str, ...]:
+    """The AI key and the proxy's credentials in the default variables."""
+    return url_secrets(os.environ.get(DEFAULT_PROXY_URL_ENV), os.environ.get(DEFAULT_AI_KEY_ENV, "").strip())
+
+
+def _opened(client: Scrawl | None) -> Scrawl:
+    """CLIENT, or a new one, that hides the environment's credentials in an error too: hiding only its API key there would
+    leave the rest of a longer credential that starts with it."""
+    client = client or Scrawl()
+    client._t.scrubber = client._t.scrubber.with_secrets(*_environment_secrets())
+    return client
 
 
 def _safe(text: str) -> str:
     return _CONTROL.sub("", _scrubber.get().output(text))
 
 
-def _json(value: Any) -> str:
-    """Indented JSON with every terminal control character escaped (still the same JSON)."""
-    text = json.dumps(_scrubber.get().output(unwrap(value)), indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
+def _error_mask() -> Callable[[str], str]:
+    """What an error text goes through: a server's words in it can repeat a proxy's credentials or an AI key too."""
+    scrubber = _scrubber.get().with_secrets(*_environment_secrets())
+    return lambda text: _redact_userinfo(scrubber.output(text))
+
+
+def _safe_error(text: str) -> str:
+    """``_safe`` for an error message."""
+    return _CONTROL.sub("", _error_mask()(text))
+
+
+def _error_line(exc: Exception) -> str:
+    """EXC as the line on standard error: its text masked, never the label nor one of the API's own error codes."""
+    code = f"[{exc.code}] " if isinstance(exc, ScrawlError) and exc.code in RETRYABLE else ""
+    return f"error: {code}{_safe_error(str(exc).removeprefix(code))}"
+
+
+def _json(value: Any, *, content: bool = False) -> str:
+    """Indented JSON with every terminal control character escaped (still the same JSON).
+
+    CONTENT is a page's or your own data: only the run's secrets are masked in it, no field is read as an error text.
+    """
+    value = unwrap(value)
+    if not content:
+        value = mask_strings(value, _error_mask(), everything=False)
+    text = json.dumps(_scrubber.get().output(value), indent=2, ensure_ascii=False)       # escapes C0 controls, keeps other characters
     return _C1.sub(lambda match: f"\\u{ord(match.group()):04x}", text)  # only ever inside strings: valid JSON
 
 
@@ -103,20 +147,18 @@ def _emit(value: Any, *, as_json: bool, field: str | None = None) -> None:
     if as_json or field is None or not isinstance(value, dict) or value.get(field) is None:
         print(_json(value))
     elif isinstance(value[field], (dict, list)):
-        print(_json(value[field]))
+        print(_json(value[field], content=True))
     else:
         print(_safe(str(value[field])))
 
 
+def _redact_userinfo(text: str) -> str:
+    return _BARE_USERINFO.sub("***:***@", _PROXY_USERINFO.sub(r"\1***:***@", text))
+
+
 def _redact_proxy_passwords(value: Any) -> Any:
     """Defense in depth for proxy CLI output: never trust an unexpected server field to have redacted userinfo."""
-    if isinstance(value, dict):
-        return {key: _redact_proxy_passwords(item) for key, item in dict.items(value)}
-    if isinstance(value, list):
-        return [_redact_proxy_passwords(item) for item in value]
-    if isinstance(value, str):
-        return _BARE_USERINFO.sub("***:***@", _PROXY_USERINFO.sub(r"\1***:***@", value))
-    return value
+    return mask_strings(value, _redact_userinfo, everything=True)
 
 
 def _emit_proxy(value: Any) -> None:
@@ -255,9 +297,9 @@ def _scrape_report(client: Scrawl, result: Any, args: argparse.Namespace, format
         for key in ("block_reason", "retry_after_s", "hint"):
             if result.get(key) is not None:
                 detail.append(f"{key}: {result.get(key)}")
-        print(_safe("; ".join(detail)), file=sys.stderr)
+        print(_safe_error("; ".join(detail)), file=sys.stderr)
     if result.status == "failed":
-        print(f"failed: {_safe(str(result.get('error')))}", file=sys.stderr)
+        print(f"failed: {_safe_error(str(result.get('error')))}", file=sys.stderr)
         if not args.json:
             return EXIT_FAILED
     field = None if args.json else ("json" if formats == ["json"] else formats[0])
@@ -282,7 +324,7 @@ def _cmd_map(client: Scrawl, args: argparse.Namespace) -> int:
     if result.get("outcome") == "target_blocked":
         reason = result.get("block_reason") or result.get("error") or "the target refused the start page"
         hint = f"; hint: {result.get('hint')}" if result.get("hint") else ""
-        print(_safe(f"map blocked: {reason}{hint}"), file=sys.stderr)
+        print(_safe_error(f"map blocked: {reason}{hint}"), file=sys.stderr)
         return EXIT_FAILED
     return {"completed": EXIT_OK, "pending": EXIT_PENDING}.get(result.status, EXIT_FAILED)
 
@@ -659,11 +701,12 @@ def _ai_key(args: argparse.Namespace) -> str:
         key = sys.stdin.readline().strip()
         if not key:
             raise ConfigurationError("No AI provider key on stdin")
-        return key
-    name = args.key_env or DEFAULT_AI_KEY_ENV
-    key = os.environ.get(name, "").strip()
-    if not key:
-        raise ConfigurationError(f"No AI provider key: set {name} (or pipe the key with --key-stdin)")
+    else:
+        name = args.key_env or DEFAULT_AI_KEY_ENV
+        key = os.environ.get(name, "").strip()
+        if not key:
+            raise ConfigurationError(f"No AI provider key: set {name} (or pipe the key with --key-stdin)")
+    _mask_secrets(key)
     return key
 
 
@@ -713,6 +756,7 @@ def _proxy_url(args: argparse.Namespace) -> str:
         url = os.environ.get(name, "").strip()
         if not url:
             raise ConfigurationError(f"No proxy URL: set {name} (or pipe it with --url-stdin)")
+    _mask_secrets(*url_secrets(url))
     if len(url) > MAX_PROXY_URL:
         raise ConfigurationError(f"The proxy URL is longer than {MAX_PROXY_URL} characters")
     return url
@@ -809,7 +853,7 @@ def _doctor_report(checks: list[dict[str, str]], base_url: str | None, as_json: 
         print(_json({"ok": code == EXIT_OK, "base_url": base_url, "checks": checks}))
     else:
         for check in checks:
-            print(_safe(f"{check['status']:<5} {check['check']:<10} {check['detail']}"))
+            print(_safe_error(f"{check['status']:<5} {check['check']:<10} {check['detail']}"))
         warned = any(check["status"] == "warn" for check in checks)
         print(("ready, with warnings" if warned else "ready") if code == EXIT_OK else "not ready", file=sys.stderr)
     return code
@@ -824,7 +868,7 @@ def _cmd_doctor(client: Scrawl | None, args: argparse.Namespace) -> int:
 
     owned = client is None
     try:
-        client = client or Scrawl()
+        client = _opened(client)
     except ConfigurationError as exc:
         add("proxy_env" if "HTTPS_PROXY" in str(exc) else "base_url", "fail", str(exc))
         return _doctor_report(checks, os.environ.get("SCRAWL_BASE_URL"), args.json, EXIT_CONFIG)
@@ -1259,7 +1303,7 @@ def build_parser() -> argparse.ArgumentParser:
     def asset_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("url")
         p.add_argument("--class", dest="classes", action="append", choices=ASSET_CLASSES,
-                       help="an asset class (repeatable; default all six)")
+                       help="an asset class (repeatable; default: all but archives)")
         p.add_argument("--max-items", type=int, help="at most this many files (server default 100)")
         p.add_argument("--max-bytes", type=int, help="at most this many bytes (server default 50 MiB)")
         p.add_argument("--max-credits", type=int, help="refuse when the estimate is above this (budget_exceeded)")
@@ -1294,27 +1338,31 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
     """Run the CLI; returns the exit code."""
     args = build_parser().parse_args(argv)
-    _scrubber.set(client._t.scrubber if client else
-                  KeyScrubber((os.environ.get("SCRAWL_API_KEY") or "").strip()))
+    _scrubber.set(KeyScrubber(client._t.api_key if client else (os.environ.get("SCRAWL_API_KEY") or "").strip()))
+    if args.command in ("ai", "proxy"):
+        _mask_secrets(*_environment_secrets())
     try:
         if args.handler is _cmd_doctor:
             return _cmd_doctor(client, args)
         owned = client is None
-        client = client or Scrawl()
+        client = _opened(client)
         try:
             return args.handler(client, args)
         finally:
             if owned:
                 client.close()
     except (AuthenticationError, PermissionDeniedError, ConfigurationError) as exc:
-        print(_safe(f"error: {exc}"), file=sys.stderr)          # server messages are not trusted either
+        print(_error_line(exc), file=sys.stderr)          # server messages are not trusted either
         return EXIT_CONFIG
     except ScrawlError as exc:
-        print(_safe(f"error: {exc}"), file=sys.stderr)
+        print(_error_line(exc), file=sys.stderr)
         return EXIT_ERROR
     except (OSError, ValueError) as exc:
-        print(_safe(f"error: {exc}"), file=sys.stderr)
+        print(_error_line(exc), file=sys.stderr)
         return EXIT_USAGE
+    except RecursionError:
+        print("error: the JSON is nested too deeply to read or print", file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":  # pragma: no cover

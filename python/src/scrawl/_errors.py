@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -231,12 +231,14 @@ _BY_STATUS: dict[int, type[ScrawlError]] = {
 }
 
 
-def error_for(status: int, body: Any, *, request_id: str | None, retry_after: float | None) -> ScrawlError:
+def error_for(status: int, body: Any, *, request_id: str | None, retry_after: float | None,
+              mask: Callable[[Any], Any] = lambda value: value) -> ScrawlError:
     """Map an HTTP error response to the matching ``ScrawlError`` subclass.
 
     Reads both shapes the API uses: ``{"error": {"code", "message", "request_id", "details"?}}`` and
     ``{"detail": ..., "code": ...}``. The ``X-Request-ID`` header wins; the envelope's ``request_id`` is
-    the fallback (e.g. behind a proxy that drops headers).
+    the fallback (e.g. behind a proxy that drops headers). MASK hides credentials in what the error will show. It gets
+    the values, not BODY, and no catalogued code: a short password is also a piece of "message" or "egress_required".
     """
     code, message, details = None, None, None
     if isinstance(body, dict):
@@ -249,8 +251,9 @@ def error_for(status: int, body: Any, *, request_id: str | None, retry_after: fl
             detail = body.get("detail")
             message = detail if isinstance(detail, str) else None
             details = detail if not isinstance(detail, str) else None
-    message = message or f"HTTP {status}"
+    message = mask(message) or f"HTTP {status}"
     cls = _BY_STATUS.get(status) or (ServerError if status >= 500 else ScrawlError)
-    kwargs: dict[str, Any] = {"status": status, "code": code if isinstance(code, str) else None,
-                              "request_id": request_id, "details": details, "retry_after": retry_after}
+    kwargs: dict[str, Any] = {"status": status, "request_id": mask(request_id), "details": mask(details),
+                              "code": (code if code in RETRYABLE else mask(code)) if isinstance(code, str) else None,
+                              "retry_after": retry_after}
     return cls(message, **kwargs)

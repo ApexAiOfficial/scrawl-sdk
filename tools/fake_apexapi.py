@@ -145,6 +145,11 @@ class FakeApexAPI:
                              headers={"Content-Type": "text/html"})
         return Reply(200, self._page(url, body.get("formats") or ["markdown"], body.get("engine") or "static"))
 
+    def _post_v1_scrape_local(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        page = self._page(body.get("url", ""), body.get("formats") or ["markdown"], "static", "job-local-1")
+        return Reply(200, {**page, "http_status": str(body.get("http_status") or 200), "origin": "client_fetched",
+                           "url_verified": False})
+
     def _get_v1_scrape_job_id_content(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
         formats = str(query.get("formats") or "markdown").split(",")
         return Reply(200, self._page("https://shop.example/lamp", formats, "static", params["job_id"]))
@@ -353,14 +358,32 @@ class FakeApexAPI:
 
     # -- crawls and jobs -------------------------------------------------------------------------------
     def _post_v1_crawls(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
-        return Reply(202, {"job_id": "job-crawl-1", "status": "PENDING", "crawl_target": body.get("crawl_target"),
+        return Reply(202, {"job_id": "job-crawl-1", "status": "pending", "crawl_target": body.get("crawl_target"),
                            "dataset_id": "ds-1", "dataset_version_id": "v-2", "dataset_artifact": "items.jsonl",
                            "export_format": body.get("export_format") or "jsonlines",
                            "max_items": body.get("max_items") or 10000, "max_seconds": body.get("max_seconds") or 1800,
                            "links": {"job": "/v1/jobs/job-crawl-1", "dataset": "/v1/datasets/ds-1"}})
 
+    def _site_crawl(self, done: bool) -> dict[str, Any]:
+        url, max_pages, max_depth = getattr(self, "site", ("https://shop.example/", 25, 2))
+        pages = [{"url": url, "depth": 0, "job_id": "job-page-1", "outcome": "ok"}] if done else []
+        return {"crawl_id": "crawl-1", "status": "completed" if done else "pending", "url": url, "max_pages": max_pages,
+                "max_depth": max_depth, "dataset_id": "ds-1", "dataset_version_id": "v-2", "done": done,
+                "counts": {"launched": len(pages), "ok": len(pages), "blocked": 0, "error": 0, "skipped": 0,
+                           "dropped": 0},
+                "pages": pages, "stop_reason": "frontier_exhausted" if done else None, "credits_charged": None,
+                "resumed_from": None, "next_cursor": None, "links": {"self": "/v1/site-crawls/crawl-1"}}
+
+    def _post_v1_site_crawls(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        with self.lock:
+            self.site = (body.get("url"), body.get("max_pages", 25), body.get("max_depth", 2))
+        return Reply(202, self._site_crawl(done=False))
+
+    def _get_v1_site_crawls_crawl_id(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        return Reply(200, {**self._site_crawl(done=True), "crawl_id": params["crawl_id"]})
+
     @staticmethod
-    def _job(job_id: str, status: str = "COMPLETED") -> dict[str, Any]:
+    def _job(job_id: str, status: str = "completed") -> dict[str, Any]:
         return {"job_id": job_id, "command": "crawl", "args": ["example-target"], "status": status,
                 "engine_id": "default", "artifacts_url": f"/v1/artifacts/{job_id}", "result_url": f"/v1/jobs/{job_id}",
                 "source": "apexapi", "exit_code": 0, "started_at": NOW, "finished_at": NOW}
@@ -372,7 +395,7 @@ class FakeApexAPI:
         return Reply(200, {"jobs": [self._job("job-crawl-1")], "next_cursor": None})
 
     def _post_v1_jobs_job_id_cancel(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
-        return Reply(200, {"job_id": params["job_id"], "cancelled": True, "status": "CANCELLED", "message": None})
+        return Reply(200, {"job_id": params["job_id"], "cancelled": True, "status": "cancelled", "message": None})
 
     def _get_v1_artifacts_job_id(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
         job_id = params["job_id"]
@@ -431,9 +454,23 @@ class FakeApexAPI:
         return Reply(200, {"records": [record], "scanned": 2, "next_cursor": None})
 
     def _post_v1_datasets_dataset_id_extract(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
-        return Reply(202, {"job_id": "job-extract-1", "status": "PENDING", "source_dataset_id": params["dataset_id"],
+        return Reply(202, {"job_id": "job-extract-1", "status": "pending", "source_dataset_id": params["dataset_id"],
                            "source_version_id": body.get("version_id") or "v-2", "target_dataset_id": "ds-2",
                            "target_version_id": "v-1", "links": {"job": "/v1/jobs/job-extract-1"}})
+
+    @staticmethod
+    def _curation(dataset_id: str, operation: str, parameters: dict[str, Any]) -> dict[str, Any]:
+        return {"curation_id": "cur-1", "dataset_id": dataset_id, "source_version_id": "v-2", "version_id": "v-3",
+                "operation": operation, "parameters": parameters, "records_in": 2, "records_out": 2, "stale": 0,
+                "created_at": NOW}
+
+    def _post_v1_datasets_dataset_id_curate(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        parameters = {key: value for key, value in body.items() if key not in ("operation", "version_id")}
+        return Reply(201, self._curation(params["dataset_id"], body.get("operation", ""), parameters))
+
+    def _get_v1_datasets_dataset_id_curations(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        return Reply(200, {"curations": [self._curation(params["dataset_id"], "dedupe", {"field": "content_hash"})],
+                           "next_cursor": None})
 
     def _put_v1_datasets_dataset_id_records_record_id_quarantine(self, params: dict, query: dict, body: dict,
                                                                  headers: dict) -> Reply:
@@ -496,6 +533,10 @@ class FakeApexAPI:
         return Reply(200, raw=ASSET, headers={"Content-Type": "application/octet-stream",
                                               "X-Asset-SHA256": hashlib.sha256(ASSET).hexdigest(),
                                               "X-Untrusted-External-Content": "true"})
+
+    def _get_v1_assets_job_id_files_asset_id_text(self, params: dict, query: dict, body: dict, headers: dict) -> Reply:
+        return Reply(200, raw=MARKDOWN.encode(), headers={"Content-Type": "text/markdown; charset=utf-8",
+                                                          "X-Untrusted-External-Content": "true"})
 
 
 def make_server(port: int = 0, fake: FakeApexAPI | None = None) -> tuple[ThreadingHTTPServer, FakeApexAPI]:

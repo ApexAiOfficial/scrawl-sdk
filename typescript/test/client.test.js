@@ -255,6 +255,79 @@ test("a timeout is an APITimeoutError", async () => {
   assert.ok(error instanceof APITimeoutError && error instanceof APIConnectionError, String(error));
 });
 
+test("an abort by your own fetch is not a timeout and is never retried", async () => {
+  const stop = () => { throw new DOMException("stopped by the page", "AbortError"); };
+  const errorBody = () => ({ status: 503, headers: new Headers(), text: async () => stop() });
+  for (const reply of [stop, errorBody]) {
+    for (const call of [(c) => c.getJob("j1"), (c) => c.scrape("https://e.example")]) {
+      const { client, fetch } = makeClient([reply]);
+      const error = await call(client).catch((exc) => exc);
+      assert.ok(error instanceof APIConnectionError && !(error instanceof APITimeoutError), String(error));
+      assert.match(error.message, /aborted by the fetch you passed: stopped by the page/);
+      assert.equal(fetch.calls.length, 1);
+    }
+  }
+});
+
+test("a timeout stays a retried timeout, whatever your fetch calls it", async () => {
+  const bareAbort = (_url, init) => new Promise((_, reject) => {       // a fetch that drops the signal's reason
+    const socket = setTimeout(() => {}, 10_000);
+    init.signal.addEventListener("abort", () => { clearTimeout(socket); reject(new DOMException("aborted", "AbortError")); });
+  });
+  const ours = makeClient([bareAbort], { timeoutMs: 20, maxRetries: 1 });
+  const error = await ours.client.getJob("j1").catch((exc) => exc);
+  assert.ok(error instanceof APITimeoutError);
+  assert.equal(error.message, "Request timed out after 20 ms");
+  assert.equal(ours.fetch.calls.length, 2);
+  const shorter = makeClient([new DOMException("its own limit", "TimeoutError"), DONE]);
+  assert.equal((await shorter.client.getJob("j1")).status, "completed");
+});
+
+test("a timeout while reading an error's body is a timeout too", async () => {
+  const stalled = (rejectWith) => (_url, { signal }) => ({
+    status: 503, headers: new Headers(), text: () => new Promise((_, reject) => {
+      const socket = setTimeout(() => {}, 10_000);
+      signal.addEventListener("abort", () => { clearTimeout(socket); reject(rejectWith(signal)); });
+    }),
+  });
+  for (const reason of [(signal) => signal.reason, () => new DOMException("aborted", "AbortError")]) {
+    const { client, fetch } = makeClient([stalled(reason)], { timeoutMs: 20, maxRetries: 1 });
+    const error = await client.getJob("j1").catch((exc) => exc);
+    assert.ok(error instanceof APITimeoutError, String(error));
+    assert.equal(error.message, "Request timed out after 20 ms");
+    assert.equal(fetch.calls.length, 2);
+  }
+  const cut = () => ({ status: 503, headers: new Headers(), text: async () => { throw new TypeError("terminated"); } });
+  await assert.rejects(makeClient([cut], { maxRetries: 0 }).client.getJob("j1"), ServerError);   // the status is known
+});
+
+test("deadlines do not move when the system's date is set", async () => {
+  const pending = { body: { job_id: "j1", status: "pending", done: false } };
+  const finished = { body: { job_id: "j1", status: "completed", done: true } };
+  const busy = { status: 409, body: { error: { code: "conflict", message: "still in progress" } } };
+  const date = Date.now;
+  try {
+    for (const call of [(c) => c.waitForScrape("j1"), (c) => c.waitForBatch("b1"), (c) => c.waitForSiteCrawl("s1"),
+      (c) => c.waitForAssets("j1"), (c) => c.waitForJob("j1")]) {
+      Date.now = date;
+      const { client, fetch } = makeClient([() => {
+        Date.now = () => date() + 86_400_000;                         // a day forward, in the middle of the wait
+        return new Response(JSON.stringify(pending.body));
+      }, pending, finished]);
+      assert.equal((await call(client)).status, "completed");
+      assert.ok(fetch.calls.slice(1).every((request) => request.url.searchParams.get("wait_seconds") === "60"));
+    }
+    Date.now = date;
+    const { client } = makeClient([() => {
+      Date.now = () => date() + 86_400_000;
+      throw new TypeError("socket hang up");
+    }, busy, DONE]);
+    assert.equal((await client.scrape("https://e.example")).status, "completed");
+  } finally {
+    Date.now = date;
+  }
+});
+
 test("the API key comes from options or SCRAWL_API_KEY, is required lazily and never printed", async () => {
   const saved = { key: process.env.SCRAWL_API_KEY, url: process.env.SCRAWL_BASE_URL };
   try {
@@ -314,6 +387,35 @@ test("a keyed retry that meets its still-running first attempt (409) waits for t
   assert.equal(fetch.calls.length, 4);
   assert.equal(new Set(fetch.calls.map((call) => call.headers["Idempotency-Key"])).size, 1);
   assert.ok(sleeps.slice(1).every((ms) => ms >= 1000), String(sleeps));
+});
+
+test("waiting for a running first attempt (409) never sends after its deadline", async () => {
+  const real = performance.now;
+  let ahead = 0;
+  try {
+    performance.now = () => real.call(performance) + ahead;
+    const { client, fetch } = makeClient([{ status: 409, headers: { "Retry-After": "60" },
+      body: { error: { code: "conflict", message: "still in progress" } } }]);
+    client._sleep = async (ms) => { ahead += ms; };
+    await assert.rejects(client.scrape("https://e.example", { waitSeconds: 10 }), ConflictError);
+    assert.equal(fetch.calls.length, 1);
+    assert.ok(ahead <= 25_000, String(ahead));                 // waitSeconds and 15 s more, not Retry-After's 60
+  } finally {
+    performance.now = real;
+  }
+});
+
+test("waiting for a running first attempt (409) does not use up the retries", async () => {
+  const busy = { status: 409, body: { error: { code: "conflict", message: "still in progress" } } };
+  const proxyPage = { status: 503, body: "<html>" };
+  const timedOut = new DOMException("timed out", "TimeoutError");
+  const { client, fetch } = makeClient([timedOut, busy, busy, proxyPage, DONE]);    // two failures, so two retries
+  assert.equal((await client.scrape("https://e.example")).status, "completed");
+  assert.equal(fetch.calls.length, 5);
+  assert.equal(new Set(fetch.calls.map((call) => call.headers["Idempotency-Key"])).size, 1);
+  const failing = makeClient([timedOut, busy, proxyPage, proxyPage, DONE]);
+  await assert.rejects(failing.client.scrape("https://e.example"), ServerError);    // a third failure is one too many
+  assert.equal(failing.fetch.calls.length, 4);
 });
 
 test("Scrawl's own 5xx on a keyed submit is final; a proxy's 5xx is retried; GETs retry both", async () => {
@@ -712,4 +814,12 @@ test("transport errors are scrubbed of the key", async () => {
   const error = await client.getJob("j1").catch((exc) => exc);
   assert.ok(error instanceof APIConnectionError, String(error));
   assert.ok(!error.message.includes(SECRET), error.message);
+});
+
+test("a deeply nested answer is read", async () => {
+  const { client } = makeClient([{ body: '{"a":['.repeat(5000) + "1" + "]}".repeat(5000) }]);
+  let value = await client.getDataset("d");
+  let depth = 0;
+  for (; typeof value === "object"; depth += 1) value = value.a[0];
+  assert.deepEqual([value, depth], [1, 5000]);
 });

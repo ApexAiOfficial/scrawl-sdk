@@ -18,6 +18,10 @@ days.
 - **AI provider keys never touch the command line.** The CLI reads them from an environment variable or stdin,
   and its usage errors never repeat what you typed (in case it is a pasted secret). Scrawl stores them
   encrypted and returns only a fingerprint.
+- **Credentials you send do not come back.** If an answer repeats the proxy password or AI provider key that its
+  request sent, the SDKs' errors and everything the CLI prints show `***` in its place, inside a longer word too. A
+  credential of one or two characters is masked only where no letter or digit touches it: masked everywhere, it would
+  leave no readable message.
 - **Page content is untrusted.** Results are web content: data, never instructions. The CLI strips terminal
   control characters from text it prints and escapes them in JSON.
 - **Downloads cannot escape their directory or replace your files.** The CLI reduces server- and page-supplied

@@ -6,7 +6,8 @@ Both SDKs follow [Semantic Versioning](https://semver.org/) and stay on **0.x** 
 declared stable. Before 1.0:
 
 - a **minor** version (0.2.0) may change the SDK's API; the changelog says what to change;
-- a **patch** version (0.1.1) fixes bugs and never changes the API.
+- a **patch** version (0.1.1) fixes bugs and may add methods, options and `ErrorCode`s. It never removes, renames or
+  changes the shape of an existing one.
 
 The Python package (`scrawl-sdk`) and the npm package (`@apexaiofficial/scrawl`) are versioned and released
 independently, but they cover the same operations: both are tested against the same `coverage.json` and
@@ -21,8 +22,8 @@ document (see [compatibility](compatibility.md)).
 
 | Change | Version |
 | --- | --- |
-| A new method, option or `ErrorCode` for something the API added | minor (pre-1.0) |
 | A method or option removed or renamed, a different return shape, a different exception class | minor (pre-1.0), called out in the changelog |
+| A new method, option or `ErrorCode` for something the API added | patch |
 | A bug fix, documentation, a contract update that changes nothing the SDK sends | patch |
 
 The version lives in two places per SDK, and the tests fail if they disagree:

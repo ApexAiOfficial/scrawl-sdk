@@ -1,10 +1,10 @@
 """Scrawl API clients (sync ``Scrawl`` and ``AsyncScrawl``) over the versioned ApexAPI contract.
 
 Every endpoint is defined once (``_Endpoints``) as a request description; the sync and async clients
-only differ in how they send it. Submits that start work (scrape, map, batch, crawl, dataset and
-asset extraction) carry an ``Idempotency-Key`` — generated unless you pass one — so a retry after a network
-error or a 429/5xx never starts the work twice. Other POSTs are never retried, and neither is any response
-whose error code the backend's error catalogue marks not retryable (``_errors.RETRYABLE``).
+only differ in how they send it. Submits that start work (scrape, local scrape, map, batch, crawl,
+site crawl, dataset and asset extraction) carry an ``Idempotency-Key`` — generated unless you pass one — so
+a retry after a network error or a 429/5xx never starts the work twice. Other POSTs are never retried, and
+neither is any response whose error code the backend's error catalogue marks not retryable (``_errors.RETRYABLE``).
 
 The base URL comes from the argument or ``SCRAWL_BASE_URL``; without either, the client uses a
 loopback address (``http://127.0.0.1:8088``). There is no built-in remote default.
@@ -39,7 +39,7 @@ from ._errors import (
 )
 from . import _local_fetch as _local
 from ._objects import ScrawlObject, wrap
-from ._scrub import KEY_CHARS, KeyScrubber
+from ._scrub import KEY_CHARS, KeyScrubber, url_secrets
 from ._version import __version__
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8088"      # loopback; set SCRAWL_BASE_URL to your Scrawl endpoint
@@ -61,6 +61,8 @@ class _Request:
     path: str
     params: dict[str, Any] = field(default_factory=dict)
     json: Any = field(default=None, repr=False)     # may carry credentials (a proxy URL, an AI key)
+    #: The credentials in ``json``: masked wherever an answer to this request, or an error about it, repeats them.
+    secrets: tuple[str, ...] = field(default=(), repr=False)
     idempotency_key: str | None = None
     raw: bool = False
     auth: bool = True
@@ -243,7 +245,8 @@ class _Endpoints:
                         base_url: str | None = None) -> Any:
         """Create or replace an AI provider profile (the key is stored encrypted, never returned)."""
         body = _clean({"provider": provider, "api_key": api_key, "model": model, "base_url": base_url})
-        return self._call(_Request("PUT", f"/v1/ai/providers/{_seg(profile)}", json=body))
+        return self._call(_Request("PUT", f"/v1/ai/providers/{_seg(profile)}", json=body,
+                                   secrets=url_secrets(base_url, api_key)))
 
     def delete_ai_provider(self, profile: str) -> Any:
         """Delete an AI provider profile."""
@@ -276,7 +279,8 @@ class _Endpoints:
         """
         body = _clean({"url": url, "scheme": scheme, "host": host, "port": port, "username": username,
                        "password": password, "label": label})
-        return self._call(_Request("PUT", "/v1/proxy", json=body))
+        return self._call(_Request("PUT", "/v1/proxy", json=body,
+                                   secrets=url_secrets(url, password or username)))
 
     def test_proxy(self) -> Any:
         """Send one real HTTPS request through your proxy; a pass (``ok``) unlocks scraping."""
@@ -293,7 +297,8 @@ class _Endpoints:
     def add_proxy_pool_entry(self, url: str, *, label: str | None = None, pool_id: str | None = None) -> Any:
         """Add a proxy URL to the pool; it carries jobs only after :meth:`test_proxy_pool_entry` passes."""
         return self._call(_Request("POST", "/v1/proxy-pool",
-                                   json=_clean({"url": url, "label": label, "pool_id": pool_id})))
+                                   json=_clean({"url": url, "label": label, "pool_id": pool_id}),
+                                   secrets=url_secrets(url)))
 
     def test_proxy_pool_entry(self, entry_ref: str) -> Any:
         """Test a pool entry; a pass makes it active."""
@@ -394,7 +399,8 @@ class _Endpoints:
     def extract_assets(self, url: str, *, classes: list[str] | None = None, max_items: int | None = None,
                        max_bytes: int | None = None, max_credits: int | None = None,
                        idempotency_key: str | None = None) -> Any:
-        """Start extracting a page's assets (images, video, audio, documents, data, web_assets); a job."""
+        """Start extracting a page's assets; a job. CLASSES: images, video, audio, documents, data, web_assets (the default
+        is these six) and archives, stored only when you ask for it."""
         body = _clean({"url": url, "classes": classes, "max_items": max_items, "max_bytes": max_bytes,
                        "max_credits": max_credits})
         return self._call(_Request("POST", "/v1/assets", json=body, idempotency_key=_key(idempotency_key)))
@@ -546,7 +552,7 @@ def _new_http_client(kind: Any, timeout: float) -> Any:
 def _json_body(response: httpx.Response) -> Any:
     try:
         return response.json()
-    except ValueError:
+    except (ValueError, RecursionError):                 # Python's JSON parser refuses very deep nesting
         return None
 
 
@@ -583,9 +589,9 @@ class _Transport:
             headers["Idempotency-Key"] = request.idempotency_key
         return headers
 
-    def failure(self, exc: httpx.HTTPError) -> ScrawlError:
+    def failure(self, request: _Request, exc: httpx.HTTPError) -> ScrawlError:
         """The error for a request that got no response, with the API key scrubbed from the library's text."""
-        text = self.scrubber.text(str(exc))
+        text = self.scrubber.with_secrets(*request.secrets).text(str(exc))
         if isinstance(exc, httpx.RemoteProtocolError) and "location header" in text.lower():
             return self._refused(None, None)             # httpx reads a redirect's target even when it does not follow it
         if isinstance(exc, httpx.TimeoutException):
@@ -626,6 +632,10 @@ class _Transport:
         return (response.status_code == 409 and request.idempotency_key is not None and time.monotonic() < deadline
                 and not never_retry(code_of(_json_body(response))))
 
+    def replay_pause(self, response: httpx.Response, deadline: float) -> float:
+        """How long to wait before asking again for a running first attempt's answer: never past DEADLINE."""
+        return min(max(1.0, self.delay(0, response)), max(0.0, deadline - time.monotonic()))
+
     def delay(self, attempt: int, response: httpx.Response | None) -> float:
         retry_after = _retry_after(response) if response is not None else None
         if retry_after is not None:
@@ -642,7 +652,7 @@ class _Transport:
             return None
         return self._refused(None, None)
 
-    def redirect_refusal(self, response: httpx.Response) -> ScrawlError:
+    def redirect_refusal(self, response: httpx.Response, scrubber: KeyScrubber) -> ScrawlError:
         """The error for a redirect answer: its status and the origin it points at, never the target's path or query
         (they may carry a token). The TypeScript SDK's error for the same answer is the same."""
         origin = None
@@ -655,7 +665,7 @@ class _Transport:
                 host, port = None, None
             if host and target.scheme in ("http", "https"):
                 name = f"[{host}]" if ":" in host else host
-                origin = self.scrubber.text(f"{target.scheme}://{name}" + (f":{port}" if port else ""))
+                origin = scrubber.text(f"{target.scheme}://{name}" + (f":{port}" if port else ""))
         return self._refused(response.status_code, origin)
 
     @staticmethod
@@ -667,28 +677,31 @@ class _Transport:
             status=status, code=REDIRECT_REFUSED, details={"origin": origin} if origin else None)
 
     def decode(self, request: _Request, response: httpx.Response) -> Any:
+        scrubber = self.scrubber.with_secrets(*request.secrets)
         if response.status_code in REDIRECT_STATUSES:
-            raise self.redirect_refusal(response)
-        request_id = self.scrubber.all(response.headers.get("X-Request-ID"))
+            raise self.redirect_refusal(response, scrubber)
+        request_id = scrubber.all(response.headers.get("X-Request-ID"))
         if response.status_code >= 400:
             try:
                 body = response.json()
-            except ValueError:
-                body = {"detail": self.scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
-            raise error_for(response.status_code, self.scrubber.all(body), request_id=request_id,
-                            retry_after=_retry_after(response))
+            except (ValueError, RecursionError):
+                body = {"detail": scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
+            raise error_for(response.status_code, body, request_id=request_id, retry_after=_retry_after(response),
+                            mask=scrubber.all)
         if request.raw:
             return response.content
         if response.status_code == 204 or not response.content:
             return None
+        problem = None
         try:
-            data, is_json = response.json(), True
+            data = response.json()
         except ValueError:
-            data, is_json = None, False                  # raised below: the parser's error holds the whole body
-        if not is_json:
-            raise ScrawlError("The API returned a response that is not JSON", status=response.status_code,
-                              request_id=request_id)
-        return _with_job_defaults(request, _check_engine(request, wrap(self.scrubber.errors(data)), self.scrubber))
+            problem = "a response that is not JSON"      # raised below: the parser's error holds the whole body
+        except RecursionError:
+            problem = "JSON that is nested too deeply for Python to read"
+        if problem:
+            raise ScrawlError(f"The API returned {problem}", status=response.status_code, request_id=request_id)
+        return _with_job_defaults(request, _check_engine(request, wrap(scrubber.errors(data)), scrubber))
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -722,7 +735,8 @@ class Scrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.Client | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or _new_http_client(httpx.Client, timeout)
+        self._owns_http = http_client is None
+        self._http = _new_http_client(httpx.Client, timeout) if http_client is None else http_client
         self.base_url = self._t.base_url
 
     def __enter__(self) -> Scrawl:
@@ -732,8 +746,9 @@ class Scrawl(_Endpoints):
         self.close()
 
     def close(self) -> None:
-        """Close the connection pool."""
-        self._http.close()
+        """Close the connection pool. Your own ``http_client`` stays open: it is yours to close."""
+        if self._owns_http:
+            self._http.close()
 
     def local_fetch(self, url: str, *, respect_robots: bool = True,
                     max_redirects: int = _local.DEFAULT_MAX_REDIRECTS, max_bytes: int = _local.DEFAULT_MAX_BYTES,
@@ -767,16 +782,16 @@ class Scrawl(_Endpoints):
                                               params=request.params or None, json=request.json, headers=headers,
                                               follow_redirects=False)       # whatever your own http_client does
             except httpx.HTTPError as exc:
-                error: ScrawlError | None = self._t.failure(exc)
+                error: ScrawlError | None = self._t.failure(request, exc)
             except (UnicodeError, httpx.InvalidURL) as exc:
                 error = self._t.unreadable_redirect(request, exc)
                 if error is None:
                     raise
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
-                    time.sleep(max(1.0, self._t.delay(0, response)))
-                    attempt += 1
-                    continue
+                    time.sleep(self._t.replay_pause(response, replay_deadline))
+                    if time.monotonic() < replay_deadline:
+                        continue                         # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)
@@ -821,7 +836,7 @@ class Scrawl(_Endpoints):
                 return result
 
     def wait_for_job(self, job_id: str, *, timeout: float = 1800.0) -> ScrawlObject:
-        """Block until a job (a crawl, a dataset extraction...) leaves PENDING/RUNNING (or the timeout)."""
+        """Block until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout)."""
         deadline = time.monotonic() + timeout
         while True:
             job = self.get_job(job_id, wait_seconds=int(min(60, max(1, deadline - time.monotonic()))))
@@ -846,7 +861,8 @@ class AsyncScrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.AsyncClient | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or _new_http_client(httpx.AsyncClient, timeout)
+        self._owns_http = http_client is None
+        self._http = _new_http_client(httpx.AsyncClient, timeout) if http_client is None else http_client
         self.base_url = self._t.base_url
 
     async def __aenter__(self) -> AsyncScrawl:
@@ -856,8 +872,9 @@ class AsyncScrawl(_Endpoints):
         await self.close()
 
     async def close(self) -> None:
-        """Close the connection pool."""
-        await self._http.aclose()
+        """Close the connection pool. Your own ``http_client`` stays open: it is yours to close."""
+        if self._owns_http:
+            await self._http.aclose()
 
     async def local_fetch(self, url: str, *, respect_robots: bool = True,
                           max_redirects: int = _local.DEFAULT_MAX_REDIRECTS, max_bytes: int = _local.DEFAULT_MAX_BYTES,
@@ -886,16 +903,16 @@ class AsyncScrawl(_Endpoints):
                                                     params=request.params or None, json=request.json,
                                                     headers=headers, follow_redirects=False)
             except httpx.HTTPError as exc:
-                error: ScrawlError | None = self._t.failure(exc)
+                error: ScrawlError | None = self._t.failure(request, exc)
             except (UnicodeError, httpx.InvalidURL) as exc:
                 error = self._t.unreadable_redirect(request, exc)
                 if error is None:
                     raise
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
-                    await asyncio.sleep(max(1.0, self._t.delay(0, response)))
-                    attempt += 1
-                    continue
+                    await asyncio.sleep(self._t.replay_pause(response, replay_deadline))
+                    if time.monotonic() < replay_deadline:
+                        continue                         # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)
@@ -942,7 +959,7 @@ class AsyncScrawl(_Endpoints):
                 return result
 
     async def wait_for_job(self, job_id: str, *, timeout: float = 1800.0) -> ScrawlObject:
-        """Wait until a job (a crawl, a dataset extraction...) leaves PENDING/RUNNING (or the timeout)."""
+        """Wait until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout)."""
         deadline = time.monotonic() + timeout
         while True:
             job = await self.get_job(job_id, wait_seconds=int(min(60, max(1, deadline - time.monotonic()))))

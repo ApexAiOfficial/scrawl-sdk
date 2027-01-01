@@ -6,7 +6,7 @@ Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError`. 
 | --- | --- | --- | --- |
 | HTTP status | `status` | `status` | `None`/`null` when no response arrived |
 | Code | `code` | `code` | The API's stable machine code, a plain string (see the table below) |
-| Message | `message` | `message` | Human-readable; if the answer repeats your API key, it shows `***` instead |
+| Message | `message` | `message` | Human-readable; if the answer repeats your API key, or the proxy password or AI provider key the request sent, it shows `***` instead |
 | Request ID | `request_id` | `requestId` | From the `X-Request-ID` header, else from the error body; quote it when you report a problem |
 | Details | `details` | `details` | Extra structure, e.g. the fields a 422 rejected |
 | Retry after | `retry_after` | `retryAfter` | Seconds, on any error whose response supplied `Retry-After` |
@@ -53,11 +53,13 @@ The SDKs retry for you, with backoff that honours `Retry-After` in either delay-
   502/503/504 responses; 429 already followed this rule before 0.1.4.
 
 - **GETs** retry on 429, 502, 503, 504 and network errors.
-- **Submits that start work** (scrape, map, batch, crawl, dataset and asset extraction) carry an
+- **Submits that start work** (scrape, local scrape, map, batch, crawl, site crawl, dataset and asset extraction) carry an
   `Idempotency-Key`, so a retry never starts the work twice. They retry on 429, network errors and a
   proxy's 502/503/504. A 5xx in Scrawl's own error format is final: the key now records that outcome.
-  When a retry meets the first attempt still running (409), the SDK waits for its stored response.
-- **Other POSTs** and other 4xx are never retried.
+  When a retry meets the first attempt still running (409), the SDK waits for its stored response;
+  those waits do not use up `max_retries` / `maxRetries`.
+- **Other POSTs** and other 4xx are never retried. Nor is a request that the `fetch` you passed to the TypeScript client
+  aborted: it rejects with `APIConnectionError`.
 - **A code marked not retryable is never retried**, whatever its status, on a GET or a submit: the error is
   raised (or rejected) at once. That includes `submission_failed` and `settlement_failed`, after which a
   resend may charge twice, and `internal_error` (500) and `unavailable` (503), after which the first request

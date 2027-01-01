@@ -15,7 +15,7 @@ AI provider, and, where the feature is enabled, extract a page's files and media
 | Area | Today |
 | --- | --- |
 | Source | Public in this repository, under the [Apache License 2.0](LICENSE) |
-| Releases | Python SDK 0.1.6 (tag `py-v0.1.6`) and TypeScript SDK 0.1.7 (tag `ts-v0.1.7`), published as [GitHub Releases](https://github.com/ApexAiOfficial/scrawl-sdk/releases) with installable files |
+| Releases | Python SDK 0.1.7 (tag `py-v0.1.7`) and TypeScript SDK 0.1.8 (tag `ts-v0.1.8`), published as [GitHub Releases](https://github.com/ApexAiOfficial/scrawl-sdk/releases) with installable files |
 | Package registries | **Not on PyPI or npm.** Install from a GitHub Release, a tag or a clone (see [Installation](#installation)) |
 | Maturity | Pre-1.0 (alpha). Until 1.0, a minor version may change the SDK API (see [Versioning](#versioning-and-compatibility)) |
 | What you need | Access to Scrawl: the endpoint and the API key ApexAi provides for your account. The SDKs cannot create keys and have no built-in remote endpoint |
@@ -82,17 +82,17 @@ From the GitHub Release (the built wheel):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-python -m pip install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl
+python -m pip install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl
 scrawl --version
 ```
 
 From the release tag, built from source:
 
 ```bash
-python -m pip install "git+https://github.com/ApexAiOfficial/scrawl-sdk.git@py-v0.1.6#subdirectory=python"
+python -m pip install "git+https://github.com/ApexAiOfficial/scrawl-sdk.git@py-v0.1.7#subdirectory=python"
 ```
 
-From a clone (the `main` branch, or `git checkout py-v0.1.6` for the release):
+From a clone (the `main` branch, or `git checkout py-v0.1.7` for the release):
 
 ```bash
 git clone https://github.com/ApexAiOfficial/scrawl-sdk.git
@@ -108,7 +108,7 @@ out; if you have no direct connection, use an HTTP proxy or a package mirror for
 
 ```bash
 env -u ALL_PROXY -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u https_proxy -u http_proxy \
-  python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl"
+  python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl"
 ```
 
 To leave the proxy out for one client, pass your own: `Scrawl(http_client=httpx.Client(trust_env=False, timeout=90))`.
@@ -118,7 +118,7 @@ To leave the proxy out for one client, pass your own: `Scrawl(http_client=httpx.
 In your project's directory, from the GitHub Release (the packed tarball):
 
 ```bash
-npm install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/ts-v0.1.7/apexaiofficial-scrawl-0.1.7.tgz
+npm install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/ts-v0.1.8/apexaiofficial-scrawl-0.1.8.tgz
 ```
 
 Or from a clone (npm links the folder as a `file:` dependency, so keep the clone where it is):
@@ -135,12 +135,12 @@ GitHub records a SHA-256 digest for every release file. This downloads the wheel
 the file's own; the two must be the same. It needs no GitHub account (on macOS, use `shasum -a 256`):
 
 ```bash
-curl -fsSLO https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl
-curl -fsSL https://api.github.com/repos/ApexAiOfficial/scrawl-sdk/releases/tags/py-v0.1.6 | python3 -c 'import json, sys; [print(a["digest"], a["name"]) for a in json.load(sys.stdin)["assets"]]'
-sha256sum scrawl_sdk-0.1.6-py3-none-any.whl
+curl -fsSLO https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl
+curl -fsSL https://api.github.com/repos/ApexAiOfficial/scrawl-sdk/releases/tags/py-v0.1.7 | python3 -c 'import json, sys; [print(a["digest"], a["name"]) for a in json.load(sys.stdin)["assets"]]'
+sha256sum scrawl_sdk-0.1.7-py3-none-any.whl
 ```
 
-With the GitHub CLI, signed in, `gh release view py-v0.1.6 --repo ApexAiOfficial/scrawl-sdk --json assets` shows the
+With the GitHub CLI, signed in, `gh release view py-v0.1.7 --repo ApexAiOfficial/scrawl-sdk --json assets` shows the
 same digests.
 
 ### Package registries (not yet)
@@ -164,6 +164,7 @@ Both SDKs and the CLI read the same environment variables:
 | `SCRAWL_BASE_URL` | SDKs, CLI | The Scrawl endpoint ApexAi provides for your account, for example `https://scrawl.example`. Default: `http://127.0.0.1:8088`, a loopback address (there is no built-in remote default) |
 | `SCRAWL_ALLOW_INSECURE_HTTP` | SDKs, CLI | `1` allows plain HTTP to a host that is not this machine (trusted networks only) |
 | `SCRAWL_AI_API_KEY` | CLI | Default source of your AI provider key for `scrawl ai providers set` |
+| `SCRAWL_PROXY_URL` | CLI | Default source of your proxy URL for `scrawl proxy set` and `scrawl proxy pool add` |
 
 Or pass options to the client:
 
@@ -296,19 +297,21 @@ scrawl --json scrape https://example.com          # the full JSON response
 
 ## Usage
 
-The snippets in this section continue from the quickstart's `client`. Each SDK has nine runnable examples:
+The snippets in this section use an open `client`: `client = Scrawl()` in Python, `const client = new Scrawl()` in
+TypeScript. Each SDK has nine runnable examples:
 [`python/examples/`](python/examples) and [`typescript/examples/`](typescript/examples).
 
 | Area | Python methods (TypeScript: the same names in camelCase) | CLI |
 | --- | --- | --- |
 | Scrape | `scrape`, `scrape_result`, `map`, `batch_scrape` (up to 20 URLs), `batch_status` | `scrape`, `result`, `map`, `batch`, `batch-status` |
-| Crawls and jobs | `crawl`, `get_job`, `list_jobs`, `cancel_job`, `list_artifacts`, `download_artifact` | `crawl`, `job`, `jobs`, `cancel`, `artifacts` |
-| Datasets | `list_datasets`, `get_dataset`, `list_versions`, `activate_version`, `diff_versions`, `dataset_fields`, `query_dataset`, `extract_dataset`, `quarantine_record`, `release_record`, `search`, `get_document` | `datasets`, `search`, `document` |
+| Local fetch | `local_fetch` (your machine fetches the page, Scrawl renders it), `scrape_local` (a page you already have) | `local-fetch` |
+| Crawls and jobs | `crawl` (a named crawl target), `crawl_site` (a URL), `site_crawl_status`, `get_job`, `list_jobs`, `cancel_job`, `list_artifacts`, `download_artifact` | `crawl`, `site-crawl`, `site-crawl-status`, `job`, `jobs`, `cancel`, `artifacts` |
+| Datasets | `list_datasets`, `get_dataset`, `list_versions`, `activate_version`, `diff_versions`, `dataset_fields`, `query_dataset`, `extract_dataset`, `curate_dataset`, `list_curations`, `quarantine_record`, `release_record`, `search`, `get_document` | `datasets`, `search`, `document` |
 | Your AI provider | `extract`, `ask`, `list_ai_providers`, `set_ai_provider`, `set_default_ai_provider`, `test_ai_provider`, `delete_ai_provider`, `ai_usage` | `extract`, `ask`, `ai providers` |
-| Files and media | `quote_assets`, `extract_assets`, `get_assets`, `download_asset` | `assets-quote`, `assets`, `assets-result` |
+| Files and media | `quote_assets`, `extract_assets`, `get_assets`, `download_asset`, `download_asset_text` | `assets-quote`, `assets`, `assets-result` |
 | Proxy | `get_proxy`, `set_proxy`, `test_proxy`, `remove_proxy`, `list_proxy_pool`, `add_proxy_pool_entry`, `test_proxy_pool_entry`, `enable_proxy_pool_entry`, `disable_proxy_pool_entry`, `remove_proxy_pool_entry`, `set_proxy_pool_mode`, `proxy_health` | `proxy show\|set\|test\|remove\|health`, `proxy pool list\|add\|test\|enable\|disable\|remove\|mode` |
 | Account | `credit_balance`, `health`, `list_api_keys`, `revoke_api_key` | `balance`, `doctor`, `keys list\|revoke` |
-| Helpers | `wait_for_scrape`, `wait_for_batch`, `wait_for_job`, `wait_for_assets`, `paginate` | `--wait` options |
+| Helpers | `wait_for_scrape`, `wait_for_batch`, `wait_for_job`, `wait_for_site_crawl`, `wait_for_assets`, `paginate` | `--wait` options |
 
 Method signatures and options: [Python guide](docs/python.md), [TypeScript guide](docs/typescript.md),
 [CLI reference](docs/cli.md).
@@ -341,7 +344,8 @@ deadline they return the latest state rather than raise, so check `status` after
 | --- | --- | --- |
 | `wait_for_scrape` / `waitForScrape` | the scrape is no longer `pending` | 300 s |
 | `wait_for_batch` / `waitForBatch` | the batch is `completed` (every item settled) | 600 s |
-| `wait_for_job` / `waitForJob` | the job leaves `PENDING` / `RUNNING` | 1800 s |
+| `wait_for_job` / `waitForJob` | the job leaves `pending` / `running` | 1800 s |
+| `wait_for_site_crawl` / `waitForSiteCrawl` | the site crawl is `done` (its dataset version is final) | 3900 s |
 | `wait_for_assets` / `waitForAssets` | the asset job leaves `pending` / `running` | 600 s |
 
 ```python
@@ -372,10 +376,10 @@ for await (const version of client.paginate(client.listVersions, datasetId, { li
 
 ### Idempotency and retries
 
-Submits that start work (`scrape`, `map`, `batch_scrape`, `crawl`, `extract_dataset`, `extract_assets`) always
-carry an `Idempotency-Key`. The SDK generates one unless you pass your own (`idempotency_key` / `idempotencyKey`).
-The server returns the original response for a repeated key (within 24 hours, per caller) instead of starting the
-work again. Pass your own key when your process might crash and resend:
+Submits that start work (`scrape`, `scrape_local`, `map`, `batch_scrape`, `crawl`, `crawl_site`, `extract_dataset`,
+`extract_assets`) always carry an `Idempotency-Key`. The SDK generates one unless you pass your own
+(`idempotency_key` / `idempotencyKey`). The server returns the original response for a repeated key (within 24 hours,
+per caller) instead of starting the work again. Pass your own key when your process might crash and resend:
 
 ```python
 import uuid
@@ -391,7 +395,8 @@ The SDKs retry automatically (`max_retries` / `maxRetries`, default 2), with exp
 
 - **GETs** retry on 429, 502, 503, 504 and network errors.
 - **Keyed submits** retry on 429, network errors, and a 502, 503 or 504 from a proxy. A 5xx in Scrawl's own error
-  format is final. If a retry finds the first attempt still running (409), the SDK waits for its stored response.
+  format is final. If a retry finds the first attempt still running (409), the SDK waits for its stored
+  response; those waits do not use up the retries.
 - **A retryable response asking for more than 60 s** is never retried with a shorter wait: it is raised at once,
   and its `retry_after` (`retryAfter` in TypeScript) holds the remaining seconds. This applies to 429 and
   retryable 502/503/504 responses; 429 keeps its existing behavior.
@@ -407,8 +412,8 @@ read its fields, query it with typed filters, compare versions, roll back, and s
 
 ```python
 launch = client.crawl("my-target", max_items=500)          # a named crawl target -> a new dataset version
-job = client.wait_for_job(launch.job_id)                   # COMPLETED, FAILED, CANCELLED or ORPHANED
-if job.status == "COMPLETED":
+job = client.wait_for_job(launch.job_id)                   # completed, failed, cancelled or orphaned
+if str(job.status).lower() == "completed":              # older servers sent the upper case
     dataset_id = launch.dataset_id
     fields = client.dataset_fields(dataset_id).fields      # paths, types, presence, examples
     cheap = client.query_dataset(dataset_id, [{"field": "price", "op": "lt", "value": 20}])
@@ -456,7 +461,8 @@ run `scrawl ai providers test` again.
 
 ### Files and media
 
-`extract_assets` fetches the images, video, audio, documents, data files or web assets that one page links to;
+`extract_assets` fetches the images, video, audio, documents, data files or web assets that one page links to
+(archives too, when you ask for the class `archives`);
 `quote_assets` estimates the same job without starting anything. Scrawl offers this only where ApexAi has
 enabled it; otherwise the request is refused with 403 `forbidden`. A key whose account has no usable proxy gets
 400 `egress_required`, and `max_credits` refuses an estimate above it with 422 `budget_exceeded`.
@@ -497,7 +503,8 @@ items: after `batch_scrape(..., engine="browser")`, compare each finished item's
 
 Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError` or one of its subclasses, carrying
 `status`, `code` (the API's stable machine code), `message`, `request_id` / `requestId`, `details`, and
-`retry_after` / `retryAfter` when the response supplied `Retry-After`. If an answer repeats your API key, the error shows `***` in its place.
+`retry_after` / `retryAfter` when the response supplied `Retry-After`. If an answer repeats your API key,
+or the proxy password or AI provider key that the request sent, the error shows `***` in its place.
 
 | HTTP status | Class (both SDKs) | Typical codes |
 | --- | --- | --- |
@@ -592,7 +599,7 @@ Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`,
 | `PermissionDeniedError` (403, `forbidden`) | A missing scope (`json` needs `ai:use`), or a feature that is not enabled |
 | `RateLimitError` (429) | Retry-After values up to 60 s are retried automatically. Longer waits (for example a daily cap) are raised immediately with `retry_after` / `retryAfter`; wait that long before trying again |
 | `ServerError` with `retry_after` / `retryAfter` | A retryable 502/503/504 asked for more than 60 s, so the SDK returned it immediately for the caller to schedule |
-| `BadRequestError` with `egress_required` | Your account needs a usable proxy for this request: contact support@apexaiofficial.com |
+| `BadRequestError` with `egress_required` | Your account has no proxy that has passed its test. Register and test yours: `scrawl proxy set`, then `scrawl proxy test` (for a proxy pool, `scrawl proxy pool test ENTRY`) |
 | `ServerError` with an `ai_*` code | Your AI provider failed or refused: check the profile with `scrawl ai providers test` |
 | `ServerError` with `browser_unavailable` | Browser rendering is not enabled: drop `engine="browser"` |
 | `AttributeError: ScrawlObject has no field ...` | The field is absent from this response: use `.get("field")` |
@@ -608,12 +615,12 @@ Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`,
   cannot print it.
 - **Your AI provider key** is sent to Scrawl when you set a profile; Scrawl stores it encrypted and returns only
   a fingerprint. The CLI reads it only from an environment variable or stdin, and its usage
-  errors never repeat what you typed.
+  errors never repeat what you typed. If an answer repeats the key, the SDKs' errors and the CLI's output show `***`.
 - **Your proxy password** is write-only. The proxy and pool APIs return redacted URLs; the CLI also masks URL
   userinfo defensively and reads URLs for `proxy set` and `proxy pool add` only from an environment variable or
-  stdin, never argv.
+  stdin, never argv. If an answer repeats the password, the SDKs' errors and the CLI's output show `***`.
 - **What is contacted.** The SDKs and the CLI send requests to the Scrawl endpoint at your base URL, with a
-  `User-Agent` naming the SDK and its version (`scrawl-python/0.1.6`, `scrawl-ts/0.1.7`). Only local fetch
+  `User-Agent` naming the SDK and its version (`scrawl-python/0.1.7`, `scrawl-ts/0.1.8`). Only local fetch
   (`local_fetch`, `localFetch`, `scrawl local-fetch`) also contacts another site: the page you ask for and its
   robots.txt, from your machine, as `ScrawlSDK/<version> (+local_fetch)`, never with your Scrawl key. It refuses
   link-local and cloud-metadata addresses (169.254.0.0/16, fe80::/10, fd00:ec2::254, `metadata.google.internal`,
@@ -635,7 +642,8 @@ SDK version. Please do not open a public issue for a vulnerability. The SDKs' se
 
 - **Semantic Versioning, pre-1.0.** Both SDKs stay on 0.x until the API under `/v1` is declared stable. Until
   then a minor version (0.2.0) may change the SDK API, with the change described in [CHANGELOG.md](CHANGELOG.md),
-  and a patch version (0.1.1) fixes bugs without changing it. See [docs/versioning.md](docs/versioning.md).
+  and a patch version (0.1.1) fixes bugs and may add methods and options, without changing existing ones. See
+  [docs/versioning.md](docs/versioning.md).
 - **Released separately.** The Python package is tagged `py-vX.Y.Z` and the npm package `ts-vX.Y.Z`. Both cover
   the same operations and are tested against the same contract and `coverage.json`.
 - **Contract-pinned.** Each release records the digest of the contract it was built against: `scrawl.__contract__`

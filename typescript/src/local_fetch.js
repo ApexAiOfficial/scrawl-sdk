@@ -25,6 +25,7 @@
 // ranges and loopback stay allowed: an intranet page or a local development server is what local fetch is for.
 
 import { ScrawlError } from "./errors.js";
+import { timeoutSignal } from "./timeout.js";
 import { VERSION } from "./version.js";
 
 export const USER_AGENT = `ScrawlSDK/${VERSION} (+localFetch)`;
@@ -232,19 +233,18 @@ export function robotsAllow(rules, url) {
 
 function init(timeoutMs) {
   const options = { headers: { "User-Agent": USER_AGENT }, redirect: "manual" };
-  if (timeoutMs > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-    options.signal = AbortSignal.timeout(timeoutMs);
-  }
+  if (timeoutMs > 0 && typeof AbortSignal !== "undefined") options.signal = timeoutSignal(timeoutMs);
   return options;
 }
 
 // One request of the fetch: a failure to reach the site is a ScrawlError, never a bare TypeError.
 async function request(fetchImpl, url, timeoutMs) {
+  const options = init(timeoutMs);
   try {
-    return await fetchImpl(url, init(timeoutMs));
+    return await fetchImpl(url, options);
   } catch (error) {
     if (error instanceof ScrawlError) throw error;
-    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+    if (error?.name === "TimeoutError" || (error?.name === "AbortError" && options.signal?.aborted)) {
       throw refuse("fetch_timeout", `${url} did not answer in time: not fetched`);
     }
     throw refuse("fetch_failed", `Could not fetch ${url} (${error?.name ?? "error"}): not fetched`);

@@ -233,7 +233,7 @@ def test_the_module_says_how_robots_paths_are_compared() -> None:
     assert "percent-encoding normalised" in doc and "dot segments removed" in doc, doc
 
 
-# -- the review of kits 0.1.5 (DeepSeek ds-xg73yq and passes): robots redirects, bounds, errors, uploads ------------
+# -- robots redirects, bounds, errors, uploads ----------------------------------------------------------------------
 
 def _robots_redirect_site(location: str):  # type: ignore[no-untyped-def]
     """A site whose robots.txt redirects to LOCATION; the page itself is fine."""
@@ -319,7 +319,7 @@ def test_an_overlong_content_type_is_sent_as_its_media_type() -> None:
     assert json.loads(calls[0].content)["content_type"] == "text/html"
 
 
-# -- link-local and cloud-metadata destinations are refused by default (L0, 2026-11-27) ------------------------------
+# -- link-local and cloud-metadata destinations are refused by default -------------------------------------------------
 
 def _never(request: httpx.Request) -> httpx.Response:
     raise AssertionError(f"no request may be made: {request.url}")

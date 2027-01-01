@@ -13,6 +13,7 @@ const page = await client.scrape("https://example.com");
 
 Options: `apiKey`, `baseUrl`, `timeoutMs` (per request, default 90 000), `maxRetries` (default 2), `fetch` (your
 own implementation) and `allowInsecureHttp`. See [authentication](authentication.md).
+Waits follow `performance.now()`; a runtime without it falls back to the system's date, and setting that moves them.
 
 Responses use the API's snake_case fields (`page.job_id`, `batch.batch_id`); the documented fields are typed and
 any field the API adds later is still readable. `Job.warnings` is always a `string[]`: `getJob`, `waitForJob` and
@@ -31,7 +32,7 @@ Every method returns a promise; options come last, as an object.
 | Area | Methods |
 | --- | --- |
 | Scrape | `scrape`, `scrapeResult`, `waitForScrape`, `map`, `batchScrape`, `batchStatus`, `waitForBatch` |
-| Local fetch | `localFetch(url, { respectRobots, maxRedirects, maxBytes, fetchPage, ...scrapeOptions })`, `scrapeLocal(url, body, { httpStatus, contentType, finalUrl, ... })` |
+| Local fetch | `localFetch(url, { respectRobots, maxRedirects, maxBytes, fetchPage, allowLinkLocal, ...scrapeOptions })`, `scrapeLocal(url, body, { httpStatus, contentType, finalUrl, ... })` |
 | AI (your provider) | `extract`, `ask`, `listAiProviders`, `setAiProvider`, `deleteAiProvider`, `setDefaultAiProvider`, `testAiProvider`, `aiUsage` |
 | Crawls and jobs | `crawl`, `crawlSite`, `siteCrawlStatus`, `waitForSiteCrawl`, `getJob`, `waitForJob`, `listJobs`, `cancelJob`, `listArtifacts`, `downloadArtifact` (→ `ArrayBuffer`) |
 | Datasets | `listDatasets`, `getDataset`, `listVersions`, `activateVersion`, `diffVersions`, `datasetFields`, `queryDataset`, `extractDataset`, `curateDataset`, `listCurations`, `quarantineRecord`, `releaseRecord`, `search`, `getDocument` |

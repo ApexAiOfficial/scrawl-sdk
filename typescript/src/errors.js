@@ -199,7 +199,7 @@ const BY_STATUS = {
  * `{"error": {code, message, request_id, details?}}` and `{"detail": ..., "code": ...}`. The `X-Request-ID`
  * header wins; the envelope's `request_id` is the fallback.
  */
-export function errorFor(status, body, { requestId = null, retryAfter = null } = {}) {
+export function errorFor(status, body, { requestId = null, retryAfter = null, mask = (value) => value } = {}) {
   let code = null;
   let message = null;
   let details = null;
@@ -215,8 +215,9 @@ export function errorFor(status, body, { requestId = null, retryAfter = null } =
       else if (detail !== undefined) details = detail;
     }
   }
-  message = message || `HTTP ${status}`;
+  message = mask(message) || `HTTP ${status}`;
   const Cls = BY_STATUS[status] || (status >= 500 ? ServerError : ScrawlError);
-  const options = { status, code, requestId, details, retryAfter };
+  const options = { status, code: typeof code === "string" && Object.hasOwn(RETRYABLE, code) ? code : mask(code),
+    requestId: mask(requestId), details: mask(details), retryAfter };
   return Cls === RateLimitError ? new RateLimitError(message, { ...options, retryAfter }) : new Cls(message, options);
 }
