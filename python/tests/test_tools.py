@@ -12,9 +12,14 @@ from pathlib import Path
 
 import check_contracts as cc
 import gen_error_docs
+import httpx
 import pytest
 import sync_contracts
 from conftest import COVERAGE, OPENAPI, REPO, TOOLS
+from fake_apexapi import API_KEY, FakeApexAPI
+from test_contract import CALLS
+
+from scrawl import Scrawl
 
 SCRAPE = "POST /v1/scrape"
 
@@ -102,6 +107,49 @@ def test_check_request_catches_wrong_paths_fields_values_and_headers() -> None:
                         "headers": {"Authorization": "Bearer k"}}, COVERAGE["operations"][diff]["sends"]))
     exact = cc.check_request(OPENAPI, SCRAPE, good, sends, exact=True)
     assert any("every option set" in p for p in exact)
+
+
+def test_check_response_reads_values_at_every_depth() -> None:
+    job = FakeApexAPI._job("j1")
+    route = "GET /v1/jobs/{job_id}"
+    assert cc.check_response(OPENAPI, route, 200, job) == []
+    assert any("field 'status' value 'COMPLETED' is not one of" in p
+               for p in cc.check_response(OPENAPI, route, 200, {**job, "status": "COMPLETED"}))
+    assert any("lacks required field 'status'" in p
+               for p in cc.check_response(OPENAPI, route, 200, {k: v for k, v in job.items() if k != "status"}))
+    assert cc.check_response(OPENAPI, route, 200, {**job, "added_later": "x"}) == []       # servers may add fields
+    listed = {"jobs": [{"job_id": "a", "status": "completed"}, {"job_id": "b", "status": "RUNNING"}], "next_cursor": None}
+    assert any("field 'jobs' item 1 field 'status' value 'RUNNING'" in p
+               for p in cc.check_response(OPENAPI, "GET /v1/jobs", 200, listed))
+    page = {"job_id": "j1", "status": "completed", "url": "https://e.example", "engine": "curl"}
+    assert any("field 'engine' value 'curl' is not one of ['static', 'browser']" in p
+               for p in cc.check_response(OPENAPI, SCRAPE, 200, page))
+    assert cc.check_response(OPENAPI, SCRAPE, 200, {**page, "engine": "static", "title": None}) == []
+    assert any("field 'truncated' is string, the contract says boolean" in p
+               for p in cc.check_response(OPENAPI, SCRAPE, 200, {**page, "truncated": "no"}))
+    curated = FakeApexAPI._curation("d1", "dedupe", {})
+    assert any("field 'stale' is boolean, the contract says integer" in p for p in cc.check_response(
+        OPENAPI, "POST /v1/datasets/{dataset_id}/curate", 201, {**curated, "stale": True}))
+    assert cc.check_response(OPENAPI, SCRAPE, 299, page) == [f"{SCRAPE}: the contract documents no 299 response"]
+
+
+def test_the_fake_api_answers_every_covered_operation_as_the_contract_says() -> None:
+    fake = FakeApexAPI()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        reply = fake.handle(request.method, request.url.raw_path.decode(), dict(request.headers), request.content)
+        content = reply.raw if reply.raw is not None else json.dumps(reply.body).encode()
+        return httpx.Response(reply.status, content=content, headers=reply.headers)
+
+    client = Scrawl(API_KEY, base_url="https://scrawl.test",
+                    http_client=httpx.Client(transport=httpx.MockTransport(answer)))
+    # What a call needs (a profile, a proxy, a pool entry) is made before it is read, and removed last.
+    routes = sorted(CALLS, key=lambda route: (["PUT", "POST", "GET", "DELETE"].index(route.split()[0]), route))
+    for route in routes:
+        args, kwargs = CALLS[route] if route != "DELETE /v1/keys/{key_id}" else (("key-1",), {})
+        getattr(client, COVERAGE["operations"][route]["python"])(*args, **kwargs)
+    assert [seen["route"] for seen in fake.requests] == routes
+    assert fake.problems == []
 
 
 def test_the_checker_command_line(tmp_path: Path) -> None:

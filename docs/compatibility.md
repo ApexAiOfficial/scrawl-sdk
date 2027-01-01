@@ -53,8 +53,9 @@ from it and the catalogue.
   TypeScript runs the same script).
 - **The CLI.** Every covered operation has a CLI command that reaches it, checked against an in-memory fake API
   (`tools/fake_apexapi.py`) that validates each request against the contract and each of its own answers
-  against the response schemas.
-- **Examples.** Every example in both languages runs to completion against that fake API.
+  against the response schemas: required fields, types and enum values, in nested objects and lists too.
+- **Examples.** Every example in both languages, and every code example in the README and the guides, runs to
+  completion against that fake API.
 - **Error catalogue.** `contracts/apexapi_errors.json` is read strictly: `schema_version` 1, the `fields` and
   `surfaces` glossaries, and an `errors` list of `{code, http_status, retryable, description, surfaces}`. Any
   other shape (a missing or extra key, a wrong type, a duplicate code, an unknown surface) fails the gate, and

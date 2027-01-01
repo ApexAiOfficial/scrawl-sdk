@@ -103,7 +103,7 @@ case from older ones. The waits read either spelling. Compare with the lower cas
 
 ```python
 launch = client.crawl("my-target", max_items=500)             # a named crawl target -> a new dataset version
-job = client.wait_for_job(launch.job_id)                      # COMPLETED, FAILED, CANCELLED or ORPHANED
+job = client.wait_for_job(launch.job_id)                      # completed, failed, cancelled or orphaned
 fields = client.dataset_fields(launch.dataset_id)             # paths, types, presence, examples
 cheap = client.query_dataset(launch.dataset_id, [{"field": "price", "op": "lt", "value": 20}])
 changes = client.diff_versions(launch.dataset_id, "v_old", "v_new")

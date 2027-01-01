@@ -296,7 +296,8 @@ scrawl --json scrape https://example.com          # the full JSON response
 
 ## Usage
 
-The snippets in this section continue from the quickstart's `client`. Each SDK has nine runnable examples:
+The snippets in this section use an open `client`: `client = Scrawl()` in Python, `const client = new Scrawl()` in
+TypeScript. Each SDK has nine runnable examples:
 [`python/examples/`](python/examples) and [`typescript/examples/`](typescript/examples).
 
 | Area | Python methods (TypeScript: the same names in camelCase) | CLI |
@@ -341,7 +342,7 @@ deadline they return the latest state rather than raise, so check `status` after
 | --- | --- | --- |
 | `wait_for_scrape` / `waitForScrape` | the scrape is no longer `pending` | 300 s |
 | `wait_for_batch` / `waitForBatch` | the batch is `completed` (every item settled) | 600 s |
-| `wait_for_job` / `waitForJob` | the job leaves `PENDING` / `RUNNING` | 1800 s |
+| `wait_for_job` / `waitForJob` | the job leaves `pending` / `running` | 1800 s |
 | `wait_for_assets` / `waitForAssets` | the asset job leaves `pending` / `running` | 600 s |
 
 ```python
@@ -407,8 +408,8 @@ read its fields, query it with typed filters, compare versions, roll back, and s
 
 ```python
 launch = client.crawl("my-target", max_items=500)          # a named crawl target -> a new dataset version
-job = client.wait_for_job(launch.job_id)                   # COMPLETED, FAILED, CANCELLED or ORPHANED
-if job.status == "COMPLETED":
+job = client.wait_for_job(launch.job_id)                   # completed, failed, cancelled or orphaned
+if str(job.status).lower() == "completed":              # older servers sent the upper case
     dataset_id = launch.dataset_id
     fields = client.dataset_fields(dataset_id).fields      # paths, types, presence, examples
     cheap = client.query_dataset(dataset_id, [{"field": "price", "op": "lt", "value": 20}])

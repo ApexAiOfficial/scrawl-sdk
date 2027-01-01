@@ -571,7 +571,7 @@ export class Scrawl {
     }
   }
 
-  /** Wait until a job (a crawl, a dataset extraction...) leaves PENDING/RUNNING (or the timeout). */
+  /** Wait until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout). */
   async waitForJob(jobId, { timeoutMs = 1_800_000 } = {}) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {

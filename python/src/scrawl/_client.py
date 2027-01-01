@@ -821,7 +821,7 @@ class Scrawl(_Endpoints):
                 return result
 
     def wait_for_job(self, job_id: str, *, timeout: float = 1800.0) -> ScrawlObject:
-        """Block until a job (a crawl, a dataset extraction...) leaves PENDING/RUNNING (or the timeout)."""
+        """Block until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout)."""
         deadline = time.monotonic() + timeout
         while True:
             job = self.get_job(job_id, wait_seconds=int(min(60, max(1, deadline - time.monotonic()))))
@@ -942,7 +942,7 @@ class AsyncScrawl(_Endpoints):
                 return result
 
     async def wait_for_job(self, job_id: str, *, timeout: float = 1800.0) -> ScrawlObject:
-        """Wait until a job (a crawl, a dataset extraction...) leaves PENDING/RUNNING (or the timeout)."""
+        """Wait until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout)."""
         deadline = time.monotonic() + timeout
         while True:
             job = await self.get_job(job_id, wait_seconds=int(min(60, max(1, deadline - time.monotonic()))))

@@ -75,6 +75,20 @@ def split_route(route: str) -> tuple[str, str]:
     return method.upper(), path
 
 
+def dereference(openapi: Mapping[str, Any], schema: Any) -> Any:
+    """Follow ``$ref`` to the schema it names."""
+    seen = 0
+    while isinstance(schema, dict) and "$ref" in schema:
+        seen += 1
+        if seen > 64:
+            raise ValueError("schema $ref chain is too deep")
+        node: Any = openapi
+        for key in schema["$ref"].lstrip("#/").split("/"):
+            node = node[key]
+        schema = node
+    return schema
+
+
 def resolve(openapi: Mapping[str, Any], schema: Any) -> Any:
     """Follow ``$ref`` and pick the meaningful variant of a nullable ``anyOf``."""
     seen = 0
@@ -83,10 +97,7 @@ def resolve(openapi: Mapping[str, Any], schema: Any) -> Any:
         if seen > 64:
             raise ValueError("schema $ref chain is too deep")
         if "$ref" in schema:
-            node: Any = openapi
-            for key in schema["$ref"].lstrip("#/").split("/"):
-                node = node[key]
-            schema = node
+            schema = dereference(openapi, schema)
             continue
         variants = schema.get("anyOf") or schema.get("oneOf")
         if variants:
@@ -310,8 +321,54 @@ def _against_declaration(route: str, query: Mapping[str, Any], body: Any, keyed:
     return problems
 
 
+_JSON_TYPES: dict[str, tuple[type, ...]] = {
+    "object": (dict,), "array": (list,), "string": (str,), "integer": (int,), "number": (int, float),
+    "boolean": (bool,), "null": (type(None),),
+}
+
+
+def _is_type(value: Any, name: str) -> bool:
+    return isinstance(value, _JSON_TYPES.get(name, (object,))) and (name == "boolean" or not isinstance(value, bool))
+
+
+def check_value(openapi: Mapping[str, Any], schema: Any, value: Any, where: str) -> list[str]:
+    """Problems with VALUE against SCHEMA, nested values included: its type, its enum or const, its required fields.
+
+    WHERE names the value in the messages. A field the schema does not name is not a problem: servers may add fields.
+    """
+    schema = dereference(openapi, schema)
+    if not isinstance(schema, dict):                       # no schema, or true: anything goes
+        return []
+    variants = schema.get("anyOf") or schema.get("oneOf")
+    if variants:
+        tried = [check_value(openapi, variant, value, where) for variant in variants]
+        if [] in tried:
+            return []
+        useful = [problems for variant, problems in zip(variants, tried) if variant != {"type": "null"}]
+        return min(useful or tried, key=len)
+    allowed = list(schema["enum"]) if "enum" in schema else [schema["const"]] if "const" in schema else None
+    if allowed is not None and value not in allowed:
+        return [f"{where} value {value!r} is not one of {allowed}"]
+    names = schema.get("type")
+    names = [names] if isinstance(names, str) else names or []
+    if names and not any(_is_type(value, name) for name in names):
+        found = next(name for name in _JSON_TYPES if _is_type(value, name))
+        return [f"{where} is {found}, the contract says {' or '.join(names)}"]
+    problems: list[str] = []
+    if isinstance(value, dict):
+        problems += [f"{where} lacks required field {name!r}" for name in schema.get("required") or [] if name not in value]
+        properties = schema.get("properties") or {}
+        for name, item in value.items():
+            problems += check_value(openapi, properties.get(name, schema.get("additionalProperties")), item,
+                                    f"{where} field {name!r}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            problems += check_value(openapi, schema.get("items"), item, f"{where} item {index}")
+    return problems
+
+
 def check_response(openapi: Mapping[str, Any], route: str, status: int, body: Any) -> list[str]:
-    """Problems with a (fake) response body: the contract's required top-level fields must be present."""
+    """Problems with a (fake) JSON response: BODY must match the contract's schema for ROUTE and STATUS."""
     op = operations(openapi).get(route)
     if op is None:
         return [f"{route}: the contract has no such operation"]
@@ -319,11 +376,7 @@ def check_response(openapi: Mapping[str, Any], route: str, status: int, body: An
     if response is None:
         return [] if status >= 400 else [f"{route}: the contract documents no {status} response"]
     content = (response.get("content") or {}).get("application/json")
-    schema = resolve(openapi, content.get("schema")) if content else None
-    if not isinstance(schema, dict) or not isinstance(body, dict):
-        return []
-    return [f"{route}: {status} response lacks required field {name!r}"
-            for name in schema.get("required") or [] if name not in body]
+    return check_value(openapi, content.get("schema"), body, f"{route}: {status} response") if content else []
 
 
 # -- coverage.json ------------------------------------------------------------------------------------
