@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import unquote
 
@@ -138,10 +138,24 @@ def mask_strings(root: Any, mask: Callable[[str], str], *, everything: bool) -> 
     return result
 
 
+def _stretches(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int]]:
+    """Where PATTERN matches TEXT, in order. The next search starts one character on, not behind the match: "aba" covers "ababa"."""
+    match = pattern.search(text)
+    if match is None:
+        return
+    start, end = match.span()
+    while match := pattern.search(text, match.start() + 1):
+        if match.start() >= end:
+            yield start, end
+            start = match.start()
+        end = max(end, match.end())
+    yield start, end
+
+
 def _masked(patterns: tuple[re.Pattern[str], ...], text: str) -> str:
     """TEXT with every stretch that PATTERNS match masked. Each looks at the whole text, and matches that overlap become one
     stretch: a credential that starts with another, or is written in another form, leaves no rest of itself behind."""
-    spans = sorted(match.span() for pattern in patterns for match in pattern.finditer(text))
+    spans = sorted(span for pattern in patterns for span in _stretches(pattern, text))
     if not spans:
         return text
     parts, done = [], 0

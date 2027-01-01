@@ -137,6 +137,7 @@ test("credentials that overlap leave no rest", () => {
     ["abc%40def", "abc@defX", "abc%40defX"],                            // the key covers more of the text than its length says
     ["abcdefgh", "efghXYZ", "abcdefghXYZ"],                             // the one ends inside the other
     ["efghXYZ1", "abcdefgh", "abcdefghXYZ1"],
+    ["abcdefgh", "aba", "abababa"],                                     // a credential that overlaps itself
   ]) {
     const scrubber = new KeyScrubber(key).withSecrets([password]);
     assert.equal(scrubber.text(`refused ${echoed} here`), "refused *** here");

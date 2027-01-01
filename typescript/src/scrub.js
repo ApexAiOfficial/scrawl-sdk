@@ -108,13 +108,26 @@ function maskedNames(names, mask) {
   return masked;
 }
 
+/** Where PATTERN matches TEXT, in order. The next search starts one character on, not behind the match: "aba" covers "ababa". */
+function stretches(pattern, text) {
+  const search = new RegExp(pattern);
+  const found = [];
+  let last = null;
+  for (let match = search.exec(text); match; match = search.exec(text)) {
+    const end = match.index + match[0].length;
+    if (last && match.index < last[1]) last[1] = Math.max(last[1], end);
+    else found.push(last = [match.index, end]);
+    search.lastIndex = match.index + 1;
+  }
+  return found;
+}
+
 /**
  * TEXT with every stretch that PATTERNS match masked. Each looks at the whole text, and matches that overlap become one
  * stretch: a credential that starts with another, or is written in another form, leaves no rest of itself behind.
  */
 function masked(patterns, text) {
-  const spans = patterns.flatMap((pattern) =>
-    Array.from(text.matchAll(pattern), (match) => [match.index, match.index + match[0].length]));
+  const spans = patterns.flatMap((pattern) => stretches(pattern, text));
   if (spans.length === 0) return text;
   spans.sort(([a], [b]) => a - b);
   let [start, end] = spans[0];

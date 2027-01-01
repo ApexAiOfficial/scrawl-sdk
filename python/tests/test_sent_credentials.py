@@ -240,6 +240,7 @@ def test_masking_the_names_of_fields_loses_none(
     ("abc%40def", "abc@defX", "abc%40defX"),                            # the key covers more of the text than its length says
     ("abcdefgh", "efghXYZ", "abcdefghXYZ"),                             # the one ends inside the other
     ("efghXYZ1", "abcdefgh", "abcdefghXYZ1"),
+    ("abcdefgh", "aba", "abababa"),                                     # a credential that overlaps itself
 ])
 def test_credentials_that_overlap_leave_no_rest(key: str, password: str, echoed: str) -> None:
     scrubber = KeyScrubber(key).with_secrets(password)
