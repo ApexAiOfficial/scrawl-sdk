@@ -1347,6 +1347,9 @@ def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(_safe_error(f"error: {exc}"), file=sys.stderr)
         return EXIT_USAGE
+    except RecursionError:
+        print("error: the JSON is nested too deeply to read or print", file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":  # pragma: no cover

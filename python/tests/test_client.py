@@ -15,6 +15,7 @@ from scrawl import (
     RateLimitError,
     Scrawl,
     ScrawlError,
+    ScrawlObject,
     ServerError,
     ValidationError,
 )
@@ -615,6 +616,40 @@ def test_a_success_body_that_is_not_json_is_a_scrawl_error() -> None:
     with pytest.raises(ScrawlError, match="not JSON") as caught:
         make_client(rec).list_jobs()
     assert caught.value.status == 200 and caught.value.request_id == "rq9"
+
+
+# -- deeply nested answers -----------------------------------------------------------------------------
+
+def _nested(depth: int) -> str:
+    return '{"a":[' * depth + "1" + "]}" * depth
+
+
+def test_a_deeply_nested_answer_is_read_or_refused_with_a_clear_error(capsys) -> None:
+    from scrawl._objects import unwrap, wrap
+    from scrawl.cli import main
+
+    deep: Any = 1
+    for _ in range(50_000):
+        deep = {"a": [deep, {"b": 2}]}
+    wrapped = wrap(deep)                                                 # no depth is too deep for the copy itself
+    assert isinstance(wrapped, ScrawlObject) and wrapped.a[1].b == 2 and wrapped.a[0].a[1].b == 2
+    plain = unwrap(wrapped)
+    assert type(plain) is dict and type(plain["a"][0]) is dict
+    while isinstance(deep, dict):                                        # equal all the way down
+        assert plain["a"][1] == deep["a"][1]
+        deep, plain = deep["a"][0], plain["a"][0]
+
+    for depth in (600, 100_000):                                         # 1,200 levels; more than any parser reads
+        for status in (200, 502):
+            client = make_client(Recorder(httpx.Response(status, text=_nested(depth))), max_retries=0)
+            try:
+                assert client.get_dataset("d").a[0].a is not None
+            except ScrawlError as error:
+                assert error.status == status and len(str(error)) < 600
+            assert main(["datasets", "get", "d"], client=make_client(
+                Recorder(httpx.Response(status, text=_nested(depth))), max_retries=0)) in (0, 5)
+            shown = capsys.readouterr()
+            assert bool(shown.out) != shown.err.startswith("error: ")
 
 
 # -- closing ------------------------------------------------------------------------------------------

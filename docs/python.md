@@ -14,8 +14,8 @@ async with AsyncScrawl() as client:                        # the same methods, a
 ```
 
 Constructor options (both clients): `api_key`, `base_url`, `timeout` (seconds per request, default 90),
-`max_retries` (default 2), `http_client` (your own `httpx.Client` / `httpx.AsyncClient`, which `close()` leaves open for you to close) and
-`allow_insecure_http`. See [authentication](authentication.md).
+`max_retries` (default 2), `http_client` (your own `httpx.Client` / `httpx.AsyncClient`, which `close()` leaves open
+for you to close) and `allow_insecure_http`. See [authentication](authentication.md).
 
 ## Results
 

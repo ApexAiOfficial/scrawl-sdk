@@ -551,7 +551,7 @@ def _new_http_client(kind: Any, timeout: float) -> Any:
 def _json_body(response: httpx.Response) -> Any:
     try:
         return response.json()
-    except ValueError:
+    except (ValueError, RecursionError):                 # Python's JSON parser refuses very deep nesting
         return None
 
 
@@ -679,7 +679,7 @@ class _Transport:
         if response.status_code >= 400:
             try:
                 body = response.json()
-            except ValueError:
+            except (ValueError, RecursionError):
                 body = {"detail": scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
             raise error_for(response.status_code, scrubber.all(body), request_id=request_id,
                             retry_after=_retry_after(response))
@@ -687,13 +687,15 @@ class _Transport:
             return response.content
         if response.status_code == 204 or not response.content:
             return None
+        problem = None
         try:
-            data, is_json = response.json(), True
+            data = response.json()
         except ValueError:
-            data, is_json = None, False                  # raised below: the parser's error holds the whole body
-        if not is_json:
-            raise ScrawlError("The API returned a response that is not JSON", status=response.status_code,
-                              request_id=request_id)
+            problem = "a response that is not JSON"      # raised below: the parser's error holds the whole body
+        except RecursionError:
+            problem = "JSON that is nested too deeply for Python to read"
+        if problem:
+            raise ScrawlError(f"The API returned {problem}", status=response.status_code, request_id=request_id)
         return _with_job_defaults(request, _check_engine(request, wrap(scrubber.errors(data)), scrubber))
 
 

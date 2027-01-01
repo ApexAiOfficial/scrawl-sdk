@@ -44,19 +44,33 @@ class ScrawlObject(dict):
         return unwrap(self)
 
 
+def _rebuilt(root: Any, mapping: type[dict]) -> Any:
+    """A copy of ROOT with every dict made a MAPPING. A list of what is left, not recursion: answers can nest deeply."""
+    left: list[tuple[Any, Any]] = []
+
+    def copied(item: Any) -> Any:
+        if not isinstance(item, (dict, list)):
+            return item
+        target: Any = mapping() if isinstance(item, dict) else []
+        left.append((item, target))
+        return target
+
+    result = copied(root)
+    while left:
+        source, target = left.pop()
+        if isinstance(source, dict):
+            for key, item in dict.items(source):
+                target[key] = copied(item)
+        else:
+            target.extend(copied(item) for item in source)
+    return result
+
+
 def wrap(value: Any) -> Any:
-    """Recursively turn JSON dicts into ``ScrawlObject`` (lists keep their items wrapped)."""
-    if isinstance(value, dict):
-        return ScrawlObject({key: wrap(item) for key, item in value.items()})
-    if isinstance(value, list):
-        return [wrap(item) for item in value]
-    return value
+    """Turn JSON dicts into ``ScrawlObject`` at every depth (lists keep their items wrapped)."""
+    return _rebuilt(value, ScrawlObject)
 
 
 def unwrap(value: Any) -> Any:
     """The inverse of ``wrap``: plain dicts and lists all the way down."""
-    if isinstance(value, dict):
-        return {key: unwrap(item) for key, item in dict.items(value)}
-    if isinstance(value, list):
-        return [unwrap(item) for item in value]
-    return value
+    return _rebuilt(value, dict)

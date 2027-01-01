@@ -726,3 +726,11 @@ test("transport errors are scrubbed of the key", async () => {
   assert.ok(error instanceof APIConnectionError, String(error));
   assert.ok(!error.message.includes(SECRET), error.message);
 });
+
+test("a deeply nested answer is read", async () => {
+  const { client } = makeClient([{ body: '{"a":['.repeat(5000) + "1" + "]}".repeat(5000) }]);
+  let value = await client.getDataset("d");
+  let depth = 0;
+  for (; typeof value === "object"; depth += 1) value = value.a[0];
+  assert.deepEqual([value, depth], [1, 5000]);
+});
