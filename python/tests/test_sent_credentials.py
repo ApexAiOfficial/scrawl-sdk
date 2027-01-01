@@ -234,3 +234,22 @@ def test_masking_the_names_of_fields_loses_none(
     monkeypatch.setenv("SCRAWL_AI_API_KEY", "abcdefgh")
     assert cli_main(["ai", "providers", "list"], client=make_client(Recorder(httpx.Response(200, json=fields)))) == 0
     assert json.loads(capsys.readouterr().out) == shown
+
+
+@pytest.mark.parametrize(("key", "password", "echoed"), [
+    ("abc%40def", "abc@defX", "abc%40defX"),                            # the key covers more of the text than its length says
+    ("abcdefgh", "efghXYZ", "abcdefghXYZ"),                             # the one ends inside the other
+    ("efghXYZ1", "abcdefgh", "abcdefghXYZ1"),
+])
+def test_credentials_that_overlap_leave_no_rest(key: str, password: str, echoed: str) -> None:
+    scrubber = KeyScrubber(key).with_secrets(password)
+    assert scrubber.text(f"refused {echoed} here") == scrubber.output(f"refused {echoed} here") == "refused *** here"
+    assert scrubber.errors({"error": f"{echoed}, {echoed}"}) == {"error": "***, ***"}
+
+
+@pytest.mark.parametrize("secret", ["err", "req", "inv"])
+def test_the_command_line_keeps_an_errors_label_and_code(
+        secret: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("SCRAWL_AI_API_KEY", secret)
+    assert cli_main(["job", "j1"], client=make_client(Recorder(_refused(f"no {secret} here")))) == 5
+    assert capsys.readouterr().err.startswith("error: [invalid_request] no *** here")

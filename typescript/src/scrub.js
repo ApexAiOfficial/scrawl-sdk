@@ -109,16 +109,40 @@ function maskedNames(names, mask) {
 }
 
 /**
+ * TEXT with every stretch that PATTERNS match masked. Each looks at the whole text, and matches that overlap become one
+ * stretch: a credential that starts with another, or is written in another form, leaves no rest of itself behind.
+ */
+function masked(patterns, text) {
+  const spans = patterns.flatMap((pattern) =>
+    Array.from(text.matchAll(pattern), (match) => [match.index, match.index + match[0].length]));
+  if (spans.length === 0) return text;
+  spans.sort(([a], [b]) => a - b);
+  let [start, end] = spans[0];
+  let shown = "";
+  let done = 0;
+  for (const [nextStart, nextEnd] of spans.slice(1)) {
+    if (nextStart < end) {
+      end = Math.max(end, nextEnd);
+      continue;
+    }
+    shown += text.slice(done, start) + MASK;
+    done = end;
+    [start, end] = [nextStart, nextEnd];
+  }
+  return shown + text.slice(done, start) + MASK + text.slice(end);
+}
+
+/**
  * Replaces one API key, in any letter case, also percent-encoded, JSON-escaped or split by invisible characters.
  * `withSecrets` adds what one request sends (a proxy password, an AI provider key): masked at any length
- * (`MIN_SECRET_INSIDE_WORDS` says where). Where one credential starts another, the longer one is masked.
+ * (`MIN_SECRET_INSIDE_WORDS` says where). Where credentials overlap in a text, all they cover is masked as one.
  */
 export class KeyScrubber {
   #key = null;
   #keyInOutput = false;
   #secrets = [];
-  #pattern = null;
-  #outputPattern = null;
+  #patterns = [];
+  #outputPatterns = [];
 
   constructor(apiKey, secrets = []) {
     if (apiKey && KEY_CHARS.test(apiKey)) {
@@ -126,13 +150,11 @@ export class KeyScrubber {
       this.#keyInOutput = apiKey.length >= MIN_LENGTH;
     }
     this.#secrets = secrets;
-    const key = this.#key ? [[this.#key.length, [...this.#key].map(character).join(BETWEEN)]] : [];
+    const key = this.#key ? [new RegExp([...this.#key].map(character).join(BETWEEN), "gi")] : [];
     const forms = new Set(secrets.flatMap((secret) => [secret, secret.replaceAll("\\", "\\\\")]));
-    const patterns = [...forms].map((form) => [form.length, secretPattern(form)]);
-    const longestFirst = (sources) => [...sources].sort(([a], [b]) => b - a).map(([, source]) => source);
-    const either = (sources) => (sources.length > 0 ? new RegExp(longestFirst(sources).join("|"), "gi") : null);
-    this.#pattern = either([...key, ...patterns]);
-    this.#outputPattern = either([...(this.#keyInOutput ? key : []), ...patterns]);
+    const patterns = [...forms].map((form) => new RegExp(secretPattern(form), "gi"));
+    this.#patterns = [...key, ...patterns];
+    this.#outputPatterns = [...(this.#keyInOutput ? key : []), ...patterns];
   }
 
   /** A scrubber that masks SECRETS too. */
@@ -142,23 +164,23 @@ export class KeyScrubber {
   }
 
   text(value) {
-    return this.#pattern ? value.replace(this.#pattern, MASK) : value;
+    return masked(this.#patterns, value);
   }
 
   /** VALUE with every string in it scrubbed, an object's keys included. */
   all(value) {
-    return this.#pattern ? this.#walk(value, this.#pattern, true) : value;
+    return this.#patterns.length > 0 ? this.#walk(value, this.#patterns, true) : value;
   }
 
   /** A successful answer with only its error texts scrubbed (`ERROR_FIELDS`, never inside `CONTENT_FIELDS`). */
   errors(value) {
-    return this.#outputPattern ? this.#walk(value, this.#outputPattern, false) : value;
+    return this.#outputPatterns.length > 0 ? this.#walk(value, this.#outputPatterns, false) : value;
   }
 
   /** A scrubbed copy of ROOT. A list of what is left, not recursion: a hostile answer can nest without limit. */
-  #walk(root, pattern, everything) {
+  #walk(root, patterns, everything) {
     const left = [];
-    const mask = (text) => text.replace(pattern, MASK);
+    const mask = (text) => masked(patterns, text);
     const copy = (item, scrub) => {
       if (typeof item === "string") return scrub ? mask(item) : item;
       if (!item || typeof item !== "object") return item;

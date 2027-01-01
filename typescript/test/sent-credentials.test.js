@@ -131,3 +131,15 @@ test("masking the names of fields loses none", () => {
   assert.deepEqual(scrubber.all(fields), shown);
   assert.deepEqual(scrubber.errors({ details: fields, data: fields }), { details: shown, data: fields });
 });
+
+test("credentials that overlap leave no rest", () => {
+  for (const [key, password, echoed] of [
+    ["abc%40def", "abc@defX", "abc%40defX"],                            // the key covers more of the text than its length says
+    ["abcdefgh", "efghXYZ", "abcdefghXYZ"],                             // the one ends inside the other
+    ["efghXYZ1", "abcdefgh", "abcdefghXYZ1"],
+  ]) {
+    const scrubber = new KeyScrubber(key).withSecrets([password]);
+    assert.equal(scrubber.text(`refused ${echoed} here`), "refused *** here");
+    assert.deepEqual(scrubber.errors({ error: `${echoed}, ${echoed}` }), { error: "***, ***" });
+  }
+});

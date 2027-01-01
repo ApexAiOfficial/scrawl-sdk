@@ -39,6 +39,7 @@ from ._errors import (
     ConfigurationError,
     NotFoundError,
     PermissionDeniedError,
+    RETRYABLE,
     ScrawlError,
 )
 from ._objects import unwrap
@@ -121,6 +122,12 @@ def _error_mask() -> Callable[[str], str]:
 def _safe_error(text: str) -> str:
     """``_safe`` for an error message."""
     return _CONTROL.sub("", _error_mask()(text))
+
+
+def _error_line(exc: Exception) -> str:
+    """EXC as the line on standard error: its text masked, never the label nor one of the API's own error codes."""
+    code = f"[{exc.code}] " if isinstance(exc, ScrawlError) and exc.code in RETRYABLE else ""
+    return f"error: {code}{_safe_error(str(exc).removeprefix(code))}"
 
 
 def _json(value: Any, *, content: bool = False) -> str:
@@ -1345,13 +1352,13 @@ def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
             if owned:
                 client.close()
     except (AuthenticationError, PermissionDeniedError, ConfigurationError) as exc:
-        print(_safe_error(f"error: {exc}"), file=sys.stderr)          # server messages are not trusted either
+        print(_error_line(exc), file=sys.stderr)          # server messages are not trusted either
         return EXIT_CONFIG
     except ScrawlError as exc:
-        print(_safe_error(f"error: {exc}"), file=sys.stderr)
+        print(_error_line(exc), file=sys.stderr)
         return EXIT_ERROR
     except (OSError, ValueError) as exc:
-        print(_safe_error(f"error: {exc}"), file=sys.stderr)
+        print(_error_line(exc), file=sys.stderr)
         return EXIT_USAGE
     except RecursionError:
         print("error: the JSON is nested too deeply to read or print", file=sys.stderr)

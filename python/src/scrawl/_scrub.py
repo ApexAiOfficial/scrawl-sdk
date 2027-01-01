@@ -138,34 +138,46 @@ def mask_strings(root: Any, mask: Callable[[str], str], *, everything: bool) -> 
     return result
 
 
+def _masked(patterns: tuple[re.Pattern[str], ...], text: str) -> str:
+    """TEXT with every stretch that PATTERNS match masked. Each looks at the whole text, and matches that overlap become one
+    stretch: a credential that starts with another, or is written in another form, leaves no rest of itself behind."""
+    spans = sorted(match.span() for pattern in patterns for match in pattern.finditer(text))
+    if not spans:
+        return text
+    parts, done = [], 0
+    start, end = spans[0]
+    for next_start, next_end in spans[1:]:
+        if next_start < end:
+            end = max(end, next_end)
+            continue
+        parts += [text[done:start], MASK]
+        done = end
+        start, end = next_start, next_end
+    return "".join([*parts, text[done:start], MASK, text[end:]])
+
+
 class KeyScrubber:
     """Replaces one API key, in any letter case, also percent-encoded, JSON-escaped or split by invisible characters.
 
     ``with_secrets`` adds what one request sends (a proxy password, an AI provider key): masked at any length
-    (``MIN_SECRET_INSIDE_WORDS`` says where). Where one credential starts another, the longer one is masked.
+    (``MIN_SECRET_INSIDE_WORDS`` says where). Where credentials overlap in a text, all they cover is masked as one.
     """
 
     def __init__(self, api_key: str | None) -> None:
-        self._key: str | None = None                     # the API key's pattern
-        self._key_length = len(api_key or "")
+        self._key: re.Pattern[str] | None = None
         self._secrets: tuple[str, ...] = ()
         self._key_in_output = False
         if api_key and KEY_CHARS.fullmatch(api_key):
-            self._key = _BETWEEN.join(map(_character, api_key))
-            self._key_in_output = self._key_length >= MIN_LENGTH
+            self._key = re.compile(_BETWEEN.join(map(_character, api_key)), re.IGNORECASE)
+            self._key_in_output = len(api_key) >= MIN_LENGTH
         self._compile()
 
     def _compile(self) -> None:
         forms = {form for secret in self._secrets for form in (secret, secret.replace("\\", "\\\\"))}
-        secrets = [(len(form), _secret_pattern(form)) for form in forms]
-        key = [(self._key_length, self._key)] if self._key else []
-
-        def either(patterns: list[tuple[int, str]]) -> re.Pattern[str] | None:
-            longest_first = [pattern for _, pattern in sorted(patterns, key=lambda item: (-item[0], item[1]))]
-            return re.compile("|".join(longest_first), re.IGNORECASE) if patterns else None
-
-        self._pattern = either(key + secrets)
-        self._output_pattern = either((key if self._key_in_output else []) + secrets)
+        secrets = tuple(re.compile(_secret_pattern(form), re.IGNORECASE) for form in sorted(forms))
+        key = (self._key,) if self._key else ()
+        self._patterns = key + secrets
+        self._output_patterns = (key if self._key_in_output else ()) + secrets
 
     def with_secrets(self, *secrets: str | None) -> KeyScrubber:
         """A scrubber that masks SECRETS too."""
@@ -179,20 +191,20 @@ class KeyScrubber:
         return scrubber
 
     @staticmethod
-    def _mask(pattern: re.Pattern[str] | None, value: Any, everything: bool) -> Any:
-        return mask_strings(value, lambda text: pattern.sub(MASK, text), everything=everything) if pattern else value
+    def _mask(patterns: tuple[re.Pattern[str], ...], value: Any, everything: bool) -> Any:
+        return mask_strings(value, lambda text: _masked(patterns, text), everything=everything) if patterns else value
 
     def text(self, value: str) -> str:
-        return self._pattern.sub(MASK, value) if self._pattern else value
+        return _masked(self._patterns, value)
 
     def all(self, value: Any) -> Any:
         """VALUE with every string in it scrubbed, a mapping's keys included."""
-        return self._mask(self._pattern, value, True)
+        return self._mask(self._patterns, value, True)
 
     def output(self, value: Any) -> Any:
         """``all`` for what the CLI prints or names a file after; a dummy key is left alone."""
-        return self._mask(self._output_pattern, value, True)
+        return self._mask(self._output_patterns, value, True)
 
     def errors(self, value: Any) -> Any:
         """A successful answer with only its error texts scrubbed (``ERROR_FIELDS``, never inside ``CONTENT_FIELDS``)."""
-        return self._mask(self._output_pattern, value, False)
+        return self._mask(self._output_patterns, value, False)
