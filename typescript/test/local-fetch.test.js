@@ -203,7 +203,8 @@ test("robots.txt is read up to 500 KiB only", async () => {
 
 test("a network failure or a timeout of the fetch is a ScrawlError", async () => {
   for (const [failure, code] of [[new TypeError("fetch failed"), "fetch_failed"],
-    [Object.assign(new Error("timed out"), { name: "TimeoutError" }), "fetch_timeout"]]) {
+    [Object.assign(new Error("timed out"), { name: "TimeoutError" }), "fetch_timeout"],
+    [new DOMException("stopped by the page", "AbortError"), "fetch_failed"]]) {
     const { client, fetch } = makeClient([]);
     await assert.rejects(client.localFetch("https://members.example/lamp", { resolve: PUBLIC, fetchPage: async () => { throw failure; } }),
       (error) => error.code === code);

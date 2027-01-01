@@ -122,6 +122,11 @@ function itemsOf(page) {
   return [];
 }
 
+/** Milliseconds on a clock that only moves forward: a deadline must not move when the system's date is set. */
+function now() {
+  return globalThis.performance?.now?.() ?? Date.now();
+}
+
 function timeoutSignal(ms) {
   if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
   const controller = new AbortController();
@@ -538,46 +543,46 @@ export class Scrawl {
   // -- helpers ------------------------------------------------------------------------------------
   /** Wait until a pending scrape settles (server-side waits, no tight polling). */
   async waitForScrape(jobId, { timeoutMs = 300_000, engine } = {}) {
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     for (;;) {
       const result = await this.scrapeResult(jobId, { waitSeconds: waitFor(deadline), engine });
-      if (result?.status !== "pending" || Date.now() >= deadline) return result;
+      if (result?.status !== "pending" || now() >= deadline) return result;
     }
   }
 
   /** Wait until every item of a batch has settled (or the timeout). */
   async waitForBatch(batchId, { timeoutMs = 600_000 } = {}) {
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     for (;;) {
       const status = await this.batchStatus(batchId, { waitSeconds: waitFor(deadline) });
-      if (status?.status === "completed" || Date.now() >= deadline) return status;
+      if (status?.status === "completed" || now() >= deadline) return status;
     }
   }
 
   /** Wait until a site crawl is done (its dataset version final), or the timeout. */
   async waitForSiteCrawl(crawlId, { timeoutMs = 3_900_000 } = {}) {
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     for (;;) {
       const status = await this.siteCrawlStatus(crawlId, { waitSeconds: waitFor(deadline) });
-      if (status?.done || Date.now() >= deadline) return status;
+      if (status?.done || now() >= deadline) return status;
     }
   }
 
   /** Wait until an asset job settles: completed, failed, cancelled or orphaned (or the timeout). */
   async waitForAssets(jobId, { timeoutMs = 600_000 } = {}) {
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     for (;;) {
       const result = await this.getAssets(jobId, { waitSeconds: waitFor(deadline) });
-      if (!ASSETS_ACTIVE.has(result?.status) || Date.now() >= deadline) return result;
+      if (!ASSETS_ACTIVE.has(result?.status) || now() >= deadline) return result;
     }
   }
 
   /** Wait until a job (a crawl, a dataset extraction...) leaves pending/running (or the timeout). */
   async waitForJob(jobId, { timeoutMs = 1_800_000 } = {}) {
-    const deadline = Date.now() + timeoutMs;
+    const deadline = now() + timeoutMs;
     for (;;) {
       const job = await this.getJob(jobId, { waitSeconds: waitFor(deadline) });
-      if (!JOBS_ACTIVE.has(String(job?.status ?? "").toUpperCase()) || Date.now() >= deadline) return job;
+      if (!JOBS_ACTIVE.has(String(job?.status ?? "").toUpperCase()) || now() >= deadline) return job;
     }
   }
 
@@ -662,15 +667,17 @@ export class Scrawl {
     // The credentials this request sends: masked wherever its answer, or an error about it, repeats them.
     const scrubber = SCRUBBERS.get(this).withSecrets(request.secrets ?? []);
     // A keyed submit whose first attempt is still running answers 409: wait for its stored response.
-    const replayDeadline = Date.now() + ((json?.wait_seconds ?? 60) + 15) * 1000;
+    const replayDeadline = now() + ((json?.wait_seconds ?? 60) + 15) * 1000;
     let attempt = 0;
     for (;;) {
       let response = null;
       let error = null;
       let refusal = null;
+      let aborted = false;
+      const signal = timeoutSignal(this.timeoutMs);
       try {
         // "manual": fetch would otherwise re-send this request, headers and body included, to the redirect's target.
-        const res = await this._fetch(url, { method, headers, body, redirect: "manual", signal: timeoutSignal(this.timeoutMs) });
+        const res = await this._fetch(url, { method, headers, body, redirect: "manual", signal });
         if (isRedirect(res)) {
           refusal = this._redirectRefusal(res, url, scrubber);
           dropBody(res);
@@ -679,17 +686,22 @@ export class Scrawl {
             const data = raw && res.status < 400 ? await res.arrayBuffer() : await res.text();
             response = { status: res.status, headers: res.headers, body: data };
           } catch (exc) {
-            if (res.status < 400) throw exc;
+            if (res.status < 400 || (exc?.name === "AbortError" && !signal.aborted)) throw exc;
             response = { status: res.status, headers: res.headers, body: "" };   // keep the status and Retry-After
           }
         }
       } catch (exc) {
-        error = exc?.name === "TimeoutError" || exc?.name === "AbortError"
-          ? new APITimeoutError(`Request timed out after ${this.timeoutMs} ms`)
-          : new APIConnectionError(`Connection failed: ${scrubber.text(String(exc?.message ?? exc))}`);
+        const text = scrubber.text(String(exc?.message ?? exc));
+        aborted = exc?.name === "AbortError" && !signal.aborted;     // not by our timeout: the `fetch` you passed did it
+        if (aborted) error = new APIConnectionError(`Request aborted by the fetch you passed: ${text}`);
+        else if (signal.aborted && (exc?.name === "AbortError" || exc?.name === "TimeoutError")) {
+          error = new APITimeoutError(`Request timed out after ${this.timeoutMs} ms`);
+        } else if (exc?.name === "TimeoutError") error = new APITimeoutError(`Request timed out: ${text}`);
+        else error = new APIConnectionError(`Connection failed: ${text}`);
       }
       if (refusal) throw refusal;                          // never retried: a retry would meet the same redirect
-      if (response?.status === 409 && keyed && Date.now() < replayDeadline
+      if (aborted) throw error;                            // never retried: you asked for the request to stop
+      if (response?.status === 409 && keyed && now() < replayDeadline
           && !neverRetry(codeOf(jsonBody(response.body)))) {
         await this._sleep(Math.max(1000, this._delay(0, response)));
         continue;                                          // the first attempt still runs: not a failure, so not a retry
@@ -749,7 +761,7 @@ function dropBody(res) {
 }
 
 function waitFor(deadline) {
-  return Math.trunc(Math.min(60, Math.max(1, (deadline - Date.now()) / 1000)));
+  return Math.trunc(Math.min(60, Math.max(1, (deadline - now()) / 1000)));
 }
 
 function decode(response, raw, scrubber) {

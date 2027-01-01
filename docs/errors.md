@@ -58,7 +58,8 @@ The SDKs retry for you, with backoff that honours `Retry-After` in either delay-
   proxy's 502/503/504. A 5xx in Scrawl's own error format is final: the key now records that outcome.
   When a retry meets the first attempt still running (409), the SDK waits for its stored response;
   those waits do not use up `max_retries` / `maxRetries`.
-- **Other POSTs** and other 4xx are never retried.
+- **Other POSTs** and other 4xx are never retried. Nor is a request that the `fetch` you passed to the TypeScript client
+  aborted: it rejects with `APIConnectionError`.
 - **A code marked not retryable is never retried**, whatever its status, on a GET or a submit: the error is
   raised (or rejected) at once. That includes `submission_failed` and `settlement_failed`, after which a
   resend may charge twice, and `internal_error` (500) and `unavailable` (503), after which the first request

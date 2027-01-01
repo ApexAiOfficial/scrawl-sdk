@@ -255,6 +255,61 @@ test("a timeout is an APITimeoutError", async () => {
   assert.ok(error instanceof APITimeoutError && error instanceof APIConnectionError, String(error));
 });
 
+test("an abort by your own fetch is not a timeout and is never retried", async () => {
+  const stop = () => { throw new DOMException("stopped by the page", "AbortError"); };
+  const errorBody = () => ({ status: 503, headers: new Headers(), text: async () => stop() });
+  for (const reply of [stop, errorBody]) {
+    for (const call of [(c) => c.getJob("j1"), (c) => c.scrape("https://e.example")]) {
+      const { client, fetch } = makeClient([reply]);
+      const error = await call(client).catch((exc) => exc);
+      assert.ok(error instanceof APIConnectionError && !(error instanceof APITimeoutError), String(error));
+      assert.match(error.message, /aborted by the fetch you passed: stopped by the page/);
+      assert.equal(fetch.calls.length, 1);
+    }
+  }
+});
+
+test("a timeout stays a retried timeout, whatever your fetch calls it", async () => {
+  const bareAbort = (_url, init) => new Promise((_, reject) => {       // a fetch that drops the signal's reason
+    const socket = setTimeout(() => {}, 10_000);
+    init.signal.addEventListener("abort", () => { clearTimeout(socket); reject(new DOMException("aborted", "AbortError")); });
+  });
+  const ours = makeClient([bareAbort], { timeoutMs: 20, maxRetries: 1 });
+  const error = await ours.client.getJob("j1").catch((exc) => exc);
+  assert.ok(error instanceof APITimeoutError);
+  assert.equal(error.message, "Request timed out after 20 ms");
+  assert.equal(ours.fetch.calls.length, 2);
+  const shorter = makeClient([new DOMException("its own limit", "TimeoutError"), DONE]);
+  assert.equal((await shorter.client.getJob("j1")).status, "completed");
+});
+
+test("deadlines do not move when the system's date is set", async () => {
+  const pending = { body: { job_id: "j1", status: "pending", done: false } };
+  const finished = { body: { job_id: "j1", status: "completed", done: true } };
+  const busy = { status: 409, body: { error: { code: "conflict", message: "still in progress" } } };
+  const date = Date.now;
+  try {
+    for (const call of [(c) => c.waitForScrape("j1"), (c) => c.waitForBatch("b1"), (c) => c.waitForSiteCrawl("s1"),
+      (c) => c.waitForAssets("j1"), (c) => c.waitForJob("j1")]) {
+      Date.now = date;
+      const { client, fetch } = makeClient([() => {
+        Date.now = () => date() + 86_400_000;                         // a day forward, in the middle of the wait
+        return new Response(JSON.stringify(pending.body));
+      }, pending, finished]);
+      assert.equal((await call(client)).status, "completed");
+      assert.ok(fetch.calls.slice(1).every((request) => request.url.searchParams.get("wait_seconds") === "60"));
+    }
+    Date.now = date;
+    const { client } = makeClient([() => {
+      Date.now = () => date() + 86_400_000;
+      throw new TypeError("socket hang up");
+    }, busy, DONE]);
+    assert.equal((await client.scrape("https://e.example")).status, "completed");
+  } finally {
+    Date.now = date;
+  }
+});
+
 test("the API key comes from options or SCRAWL_API_KEY, is required lazily and never printed", async () => {
   const saved = { key: process.env.SCRAWL_API_KEY, url: process.env.SCRAWL_BASE_URL };
   try {
