@@ -728,7 +728,8 @@ class Scrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.Client | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or _new_http_client(httpx.Client, timeout)
+        self._owns_http = http_client is None
+        self._http = _new_http_client(httpx.Client, timeout) if http_client is None else http_client
         self.base_url = self._t.base_url
 
     def __enter__(self) -> Scrawl:
@@ -738,8 +739,9 @@ class Scrawl(_Endpoints):
         self.close()
 
     def close(self) -> None:
-        """Close the connection pool."""
-        self._http.close()
+        """Close the connection pool. Your own ``http_client`` stays open: it is yours to close."""
+        if self._owns_http:
+            self._http.close()
 
     def local_fetch(self, url: str, *, respect_robots: bool = True,
                     max_redirects: int = _local.DEFAULT_MAX_REDIRECTS, max_bytes: int = _local.DEFAULT_MAX_BYTES,
@@ -851,7 +853,8 @@ class AsyncScrawl(_Endpoints):
                  max_retries: int = 2, http_client: httpx.AsyncClient | None = None,
                  allow_insecure_http: bool | None = None) -> None:
         self._t = _Transport(api_key, base_url, timeout, max_retries, allow_insecure_http)
-        self._http = http_client or _new_http_client(httpx.AsyncClient, timeout)
+        self._owns_http = http_client is None
+        self._http = _new_http_client(httpx.AsyncClient, timeout) if http_client is None else http_client
         self.base_url = self._t.base_url
 
     async def __aenter__(self) -> AsyncScrawl:
@@ -861,8 +864,9 @@ class AsyncScrawl(_Endpoints):
         await self.close()
 
     async def close(self) -> None:
-        """Close the connection pool."""
-        await self._http.aclose()
+        """Close the connection pool. Your own ``http_client`` stays open: it is yours to close."""
+        if self._owns_http:
+            await self._http.aclose()
 
     async def local_fetch(self, url: str, *, respect_robots: bool = True,
                           max_redirects: int = _local.DEFAULT_MAX_REDIRECTS, max_bytes: int = _local.DEFAULT_MAX_BYTES,

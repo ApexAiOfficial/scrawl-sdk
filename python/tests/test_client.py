@@ -615,3 +615,25 @@ def test_a_success_body_that_is_not_json_is_a_scrawl_error() -> None:
     with pytest.raises(ScrawlError, match="not JSON") as caught:
         make_client(rec).list_jobs()
     assert caught.value.status == 200 and caught.value.request_id == "rq9"
+
+
+# -- closing ------------------------------------------------------------------------------------------
+
+async def test_close_leaves_your_own_http_client_open_and_closes_ours() -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"status": "ok"}))
+    with httpx.Client(transport=transport) as shared:
+        with Scrawl("k", base_url="https://api.test", http_client=shared) as client:
+            client.health()
+        client.close()
+        assert not shared.is_closed
+        assert Scrawl("k", base_url="https://api.test", http_client=shared).health().status == "ok"     # still usable
+    async with httpx.AsyncClient(transport=transport) as shared_async:
+        async with AsyncScrawl("k", base_url="https://api.test", http_client=shared_async) as async_client:
+            await async_client.health()
+        assert not shared_async.is_closed
+    with Scrawl("k", base_url="https://api.test") as client:
+        assert not client._http.is_closed
+    assert client._http.is_closed
+    async with AsyncScrawl("k", base_url="https://api.test") as async_client:
+        pass
+    assert async_client._http.is_closed
