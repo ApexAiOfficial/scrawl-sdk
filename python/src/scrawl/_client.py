@@ -1,10 +1,10 @@
 """Scrawl API clients (sync ``Scrawl`` and ``AsyncScrawl``) over the versioned ApexAPI contract.
 
 Every endpoint is defined once (``_Endpoints``) as a request description; the sync and async clients
-only differ in how they send it. Submits that start work (scrape, map, batch, crawl, dataset and
-asset extraction) carry an ``Idempotency-Key`` — generated unless you pass one — so a retry after a network
-error or a 429/5xx never starts the work twice. Other POSTs are never retried, and neither is any response
-whose error code the backend's error catalogue marks not retryable (``_errors.RETRYABLE``).
+only differ in how they send it. Submits that start work (scrape, local scrape, map, batch, crawl,
+site crawl, dataset and asset extraction) carry an ``Idempotency-Key`` — generated unless you pass one — so
+a retry after a network error or a 429/5xx never starts the work twice. Other POSTs are never retried, and
+neither is any response whose error code the backend's error catalogue marks not retryable (``_errors.RETRYABLE``).
 
 The base URL comes from the argument or ``SCRAWL_BASE_URL``; without either, the client uses a
 loopback address (``http://127.0.0.1:8088``). There is no built-in remote default.
@@ -399,7 +399,8 @@ class _Endpoints:
     def extract_assets(self, url: str, *, classes: list[str] | None = None, max_items: int | None = None,
                        max_bytes: int | None = None, max_credits: int | None = None,
                        idempotency_key: str | None = None) -> Any:
-        """Start extracting a page's assets (images, video, audio, documents, data, web_assets); a job."""
+        """Start extracting a page's assets; a job. CLASSES: images, video, audio, documents, data, web_assets (the default
+        is these six) and archives, stored only when you ask for it."""
         body = _clean({"url": url, "classes": classes, "max_items": max_items, "max_bytes": max_bytes,
                        "max_credits": max_credits})
         return self._call(_Request("POST", "/v1/assets", json=body, idempotency_key=_key(idempotency_key)))

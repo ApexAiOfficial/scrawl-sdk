@@ -589,7 +589,7 @@ export interface ScrapeOptions {
 export type AssetClass = "images" | "video" | "audio" | "documents" | "data" | "web_assets" | "archives";
 
 export interface AssetOptions {
-  /** Default: all six classes. */
+  /** Default: every class except `archives`. */
   classes?: AssetClass[];
   /** At most this many candidate files are fetched (1-1000, server default 100). */
   maxItems?: number;

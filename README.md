@@ -304,13 +304,14 @@ TypeScript. Each SDK has nine runnable examples:
 | Area | Python methods (TypeScript: the same names in camelCase) | CLI |
 | --- | --- | --- |
 | Scrape | `scrape`, `scrape_result`, `map`, `batch_scrape` (up to 20 URLs), `batch_status` | `scrape`, `result`, `map`, `batch`, `batch-status` |
-| Crawls and jobs | `crawl`, `get_job`, `list_jobs`, `cancel_job`, `list_artifacts`, `download_artifact` | `crawl`, `job`, `jobs`, `cancel`, `artifacts` |
-| Datasets | `list_datasets`, `get_dataset`, `list_versions`, `activate_version`, `diff_versions`, `dataset_fields`, `query_dataset`, `extract_dataset`, `quarantine_record`, `release_record`, `search`, `get_document` | `datasets`, `search`, `document` |
+| Local fetch | `local_fetch` (your machine fetches the page, Scrawl renders it), `scrape_local` (a page you already have) | `local-fetch` |
+| Crawls and jobs | `crawl` (a named crawl target), `crawl_site` (a URL), `site_crawl_status`, `get_job`, `list_jobs`, `cancel_job`, `list_artifacts`, `download_artifact` | `crawl`, `site-crawl`, `site-crawl-status`, `job`, `jobs`, `cancel`, `artifacts` |
+| Datasets | `list_datasets`, `get_dataset`, `list_versions`, `activate_version`, `diff_versions`, `dataset_fields`, `query_dataset`, `extract_dataset`, `curate_dataset`, `list_curations`, `quarantine_record`, `release_record`, `search`, `get_document` | `datasets`, `search`, `document` |
 | Your AI provider | `extract`, `ask`, `list_ai_providers`, `set_ai_provider`, `set_default_ai_provider`, `test_ai_provider`, `delete_ai_provider`, `ai_usage` | `extract`, `ask`, `ai providers` |
-| Files and media | `quote_assets`, `extract_assets`, `get_assets`, `download_asset` | `assets-quote`, `assets`, `assets-result` |
+| Files and media | `quote_assets`, `extract_assets`, `get_assets`, `download_asset`, `download_asset_text` | `assets-quote`, `assets`, `assets-result` |
 | Proxy | `get_proxy`, `set_proxy`, `test_proxy`, `remove_proxy`, `list_proxy_pool`, `add_proxy_pool_entry`, `test_proxy_pool_entry`, `enable_proxy_pool_entry`, `disable_proxy_pool_entry`, `remove_proxy_pool_entry`, `set_proxy_pool_mode`, `proxy_health` | `proxy show\|set\|test\|remove\|health`, `proxy pool list\|add\|test\|enable\|disable\|remove\|mode` |
 | Account | `credit_balance`, `health`, `list_api_keys`, `revoke_api_key` | `balance`, `doctor`, `keys list\|revoke` |
-| Helpers | `wait_for_scrape`, `wait_for_batch`, `wait_for_job`, `wait_for_assets`, `paginate` | `--wait` options |
+| Helpers | `wait_for_scrape`, `wait_for_batch`, `wait_for_job`, `wait_for_site_crawl`, `wait_for_assets`, `paginate` | `--wait` options |
 
 Method signatures and options: [Python guide](docs/python.md), [TypeScript guide](docs/typescript.md),
 [CLI reference](docs/cli.md).
@@ -344,6 +345,7 @@ deadline they return the latest state rather than raise, so check `status` after
 | `wait_for_scrape` / `waitForScrape` | the scrape is no longer `pending` | 300 s |
 | `wait_for_batch` / `waitForBatch` | the batch is `completed` (every item settled) | 600 s |
 | `wait_for_job` / `waitForJob` | the job leaves `pending` / `running` | 1800 s |
+| `wait_for_site_crawl` / `waitForSiteCrawl` | the site crawl is `done` (its dataset version is final) | 3900 s |
 | `wait_for_assets` / `waitForAssets` | the asset job leaves `pending` / `running` | 600 s |
 
 ```python
@@ -374,10 +376,10 @@ for await (const version of client.paginate(client.listVersions, datasetId, { li
 
 ### Idempotency and retries
 
-Submits that start work (`scrape`, `map`, `batch_scrape`, `crawl`, `extract_dataset`, `extract_assets`) always
-carry an `Idempotency-Key`. The SDK generates one unless you pass your own (`idempotency_key` / `idempotencyKey`).
-The server returns the original response for a repeated key (within 24 hours, per caller) instead of starting the
-work again. Pass your own key when your process might crash and resend:
+Submits that start work (`scrape`, `scrape_local`, `map`, `batch_scrape`, `crawl`, `crawl_site`, `extract_dataset`,
+`extract_assets`) always carry an `Idempotency-Key`. The SDK generates one unless you pass your own
+(`idempotency_key` / `idempotencyKey`). The server returns the original response for a repeated key (within 24 hours,
+per caller) instead of starting the work again. Pass your own key when your process might crash and resend:
 
 ```python
 import uuid
@@ -459,7 +461,8 @@ run `scrawl ai providers test` again.
 
 ### Files and media
 
-`extract_assets` fetches the images, video, audio, documents, data files or web assets that one page links to;
+`extract_assets` fetches the images, video, audio, documents, data files or web assets that one page links to
+(archives too, when you ask for the class `archives`);
 `quote_assets` estimates the same job without starting anything. Scrawl offers this only where ApexAi has
 enabled it; otherwise the request is refused with 403 `forbidden`. A key whose account has no usable proxy gets
 400 `egress_required`, and `max_credits` refuses an estimate above it with 422 `budget_exceeded`.
@@ -596,7 +599,7 @@ Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`,
 | `PermissionDeniedError` (403, `forbidden`) | A missing scope (`json` needs `ai:use`), or a feature that is not enabled |
 | `RateLimitError` (429) | Retry-After values up to 60 s are retried automatically. Longer waits (for example a daily cap) are raised immediately with `retry_after` / `retryAfter`; wait that long before trying again |
 | `ServerError` with `retry_after` / `retryAfter` | A retryable 502/503/504 asked for more than 60 s, so the SDK returned it immediately for the caller to schedule |
-| `BadRequestError` with `egress_required` | Your account needs a usable proxy for this request: contact support@apexaiofficial.com |
+| `BadRequestError` with `egress_required` | Your account has no proxy that has passed its test. Register and test yours: `scrawl proxy set`, then `scrawl proxy test` (for a proxy pool, `scrawl proxy pool test ENTRY`) |
 | `ServerError` with an `ai_*` code | Your AI provider failed or refused: check the profile with `scrawl ai providers test` |
 | `ServerError` with `browser_unavailable` | Browser rendering is not enabled: drop `engine="browser"` |
 | `AttributeError: ScrawlObject has no field ...` | The field is absent from this response: use `.get("field")` |
@@ -639,7 +642,8 @@ SDK version. Please do not open a public issue for a vulnerability. The SDKs' se
 
 - **Semantic Versioning, pre-1.0.** Both SDKs stay on 0.x until the API under `/v1` is declared stable. Until
   then a minor version (0.2.0) may change the SDK API, with the change described in [CHANGELOG.md](CHANGELOG.md),
-  and a patch version (0.1.1) fixes bugs without changing it. See [docs/versioning.md](docs/versioning.md).
+  and a patch version (0.1.1) fixes bugs and may add methods and options, without changing existing ones. See
+  [docs/versioning.md](docs/versioning.md).
 - **Released separately.** The Python package is tagged `py-vX.Y.Z` and the npm package `ts-vX.Y.Z`. Both cover
   the same operations and are tested against the same contract and `coverage.json`.
 - **Contract-pinned.** Each release records the digest of the contract it was built against: `scrawl.__contract__`

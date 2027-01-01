@@ -1,8 +1,8 @@
 // The Scrawl client over the versioned ApexAPI contract.
 //
-// Submits that start work (scrape, map, batch, crawl, dataset and asset extraction) carry an Idempotency-Key -
-// generated unless you pass one - so a retry after a network error or a 429/5xx never starts the work
-// twice. Other POSTs are never retried, and neither is any response whose error code the backend's error
+// Submits that start work (scrape, local scrape, map, batch, crawl, site crawl, dataset and asset extraction) carry an
+// Idempotency-Key - generated unless you pass one - so a retry after a network error or a 429/5xx never starts the
+// work twice. Other POSTs are never retried, and neither is any response whose error code the backend's error
 // catalogue marks not retryable (RETRYABLE in errors.js). Responses are the API's JSON as-is (snake_case fields).
 //
 // The base URL comes from the option or SCRAWL_BASE_URL; without either, the client uses a loopback address
@@ -420,7 +420,10 @@ export class Scrawl {
     return this._call({ method: "POST", path: "/v1/assets/quote", json });
   }
 
-  /** Start extracting a page's assets (images, video, audio, documents, data, web_assets); a job. */
+  /**
+   * Start extracting a page's assets; a job. `classes`: images, video, audio, documents, data, web_assets (the default is
+   * these six) and archives, stored only when you ask for it.
+   */
   async extractAssets(url, { classes, maxItems, maxBytes, maxCredits, idempotencyKey } = {}) {
     const json = clean({ url, classes, max_items: maxItems, max_bytes: maxBytes, max_credits: maxCredits });
     return this._call({ method: "POST", path: "/v1/assets", json, idempotencyKey: newKey(idempotencyKey) });
@@ -735,7 +738,6 @@ export class Scrawl {
   }
 }
 
-/** RESULT with an upper-case job status (an older server's) in the lower case: top level, `jobs` and `versions`. */
 /** The downgrade guard: `browser` was asked for, but a finished result says another engine rendered it. */
 function checkEngine(scrubber, requested, result) {
   if (requested === "browser" && result && (result.status === "completed" || result.status === "failed")

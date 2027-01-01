@@ -156,7 +156,7 @@ test("the module says how robots paths are compared", async () => {
   assert.ok(header.includes("percent-encoding normalised") && header.includes("dot segments removed"), header);
 });
 
-// -- the review of kits 0.1.5: robots redirects, bounds, errors, timeouts, uploads ------------------------------------
+// -- robots redirects, bounds, errors, timeouts, uploads -------------------------------------------------------------
 
 function robotsRedirectSite(location) {
   const seen = [];
@@ -246,7 +246,7 @@ test("an empty page is refused before anything is sent, and an overlong type is 
   assert.equal(second.fetch.calls[0].body.content_type, "text/html");
 });
 
-// -- link-local and cloud-metadata destinations are refused by default (L0, 2026-11-27) -----------------------------
+// -- link-local and cloud-metadata destinations are refused by default ------------------------------------------------
 
 const never = async (url) => { throw new Error(`no request may be made: ${url}`); };
 

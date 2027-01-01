@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
+import inspect
 import json
 import re
 import shlex
+from collections.abc import Callable
 
 import pytest
 from conftest import REPO
@@ -94,6 +97,54 @@ def test_the_readme_counts_the_covered_operations() -> None:
     assert (f"cover the same {len(operations) - len(left_out)} of the API's {len(operations)} operations. The "
             f"{len(left_out)} left out are {len(administrative)} administrative routes") in readme
     assert f"and {len(left_out - administrative)} legacy routes" in readme
+
+
+def _public_methods() -> set[str]:
+    return {name for name in dir(scrawl.Scrawl) if not name.startswith("_")} - {"close"}
+
+
+def _camel(name: str) -> str:
+    return re.sub(r"_(\w)", lambda match: match.group(1).upper(), name)
+
+
+@pytest.mark.parametrize(("guide", "spelling"), [
+    ("README.md", str), ("docs/python.md", str), ("docs/typescript.md", _camel)])
+def test_the_method_tables_name_every_method(guide: str, spelling: Callable[[str], str]) -> None:
+    table = [line for line in (REPO / guide).read_text(encoding="utf-8").splitlines() if line.startswith("| ")]
+    named = set(re.findall(r"`(\w+)", "\n".join(table)))
+    assert {spelling(name) for name in _public_methods()} - named == set()
+
+
+def test_the_python_guide_shows_every_option_of_the_signatures_it_spells_out() -> None:
+    guide = (REPO / "docs" / "python.md").read_text(encoding="utf-8")
+    shown = re.findall(r"`(\w+)\(([^`]*)\)`", "\n".join(line for line in guide.splitlines() if line.startswith("| ")))
+    checked = 0
+    for name, arguments in shown:
+        listed = {part.split("=")[0].strip(" *") for part in arguments.split(",") if part.strip()}
+        if "..." in listed or not hasattr(scrawl.Scrawl, name):
+            continue
+        parameters = set(inspect.signature(getattr(scrawl.Scrawl, name)).parameters) - {"self", "idempotency_key"}
+        assert listed - {"scrape_options"} == parameters - {"options"}, name
+        checked += 1
+    assert checked > 20
+
+
+def test_the_wait_table_names_every_wait_helper_with_its_default() -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    for name in (name for name in _public_methods() if name.startswith("wait_for_")):
+        row = re.search(rf"^\| `{name}` / `{_camel(name)}` \|.*\| (\d+) s \|$", readme, re.MULTILINE)
+        assert row and float(row.group(1)) == inspect.signature(getattr(scrawl.Scrawl, name)).parameters["timeout"].default
+
+
+def test_the_readme_lists_every_command_and_every_keyed_submit() -> None:
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    usage = readme[readme.index("## Usage"):readme.index("Method signatures and options")]
+    commands = next(action.choices for action in build_parser()._actions if isinstance(action, argparse._SubParsersAction))
+    assert {name for name in commands if not re.search(rf"`{name}[` ]", usage)} == set()
+    operations = json.loads((REPO / "coverage.json").read_text(encoding="utf-8"))["operations"].values()
+    keyed = {row["python"] for row in operations if "excluded" not in row and row["sends"].get("idempotency_key")}
+    said = re.search(r"^Submits that start work \((.*?)\)", readme, re.MULTILINE | re.DOTALL)
+    assert said and set(re.findall(r"`(\w+)`", said.group(1))) == keyed
 
 
 @pytest.mark.parametrize("name", ["LICENSE", "NOTICE"])

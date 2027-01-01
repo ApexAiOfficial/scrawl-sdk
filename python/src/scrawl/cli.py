@@ -1289,7 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
     def asset_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("url")
         p.add_argument("--class", dest="classes", action="append", choices=ASSET_CLASSES,
-                       help="an asset class (repeatable; default all six)")
+                       help="an asset class (repeatable; default: all but archives)")
         p.add_argument("--max-items", type=int, help="at most this many files (server default 100)")
         p.add_argument("--max-bytes", type=int, help="at most this many bytes (server default 50 MiB)")
         p.add_argument("--max-credits", type=int, help="refuse when the estimate is above this (budget_exceeded)")

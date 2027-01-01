@@ -41,7 +41,7 @@ map. Submits that start work take an optional `idempotency_key` (one is generate
 | Area | Methods |
 | --- | --- |
 | Scrape | `scrape(url, formats=, schema=, instruction=, profile=, wait_seconds=30, engine=, wait_for_ms=, only_main_content=, include_tags=, exclude_tags=)`, `scrape_result(job_id, wait_seconds=, formats=, engine=)`, `map(url, limit=100, wait_seconds=30, engine=, wait_for_ms=)`, `batch_scrape(urls, ...)`, `batch_status(batch_id, wait_seconds=)` |
-| Local fetch | `local_fetch(url, respect_robots=True, max_redirects=, max_bytes=, fetch_client=, **scrape_options)`, `scrape_local(url, body, http_status=200, content_type=, final_url=, ...)` |
+| Local fetch | `local_fetch(url, respect_robots=True, max_redirects=, max_bytes=, fetch_client=, allow_link_local=False, **scrape_options)`, `scrape_local(url, body, http_status=200, content_type=, final_url=, ...)` |
 | AI (your provider) | `extract(job_id, artifact="response.html", schema=, instruction=, profile=)`, `ask(question, dataset_id=, profile=)`, `list_ai_providers()`, `set_ai_provider(profile, provider=, api_key=, model=, base_url=)`, `delete_ai_provider(profile)`, `set_default_ai_provider(profile)`, `test_ai_provider(profile)`, `ai_usage(days=30)` |
 | Crawls and jobs | `crawl(crawl_target, export_format=, max_items=, max_seconds=)`, `crawl_site(url, max_pages=, max_depth=, engine=, wait_for_ms=, only_main_content=, include_tags=, exclude_tags=, resume_from=)`, `site_crawl_status(crawl_id, wait_seconds=, limit=, cursor=)`, `get_job(job_id, wait_seconds=)`, `list_jobs(limit=, status=, cursor=)`, `cancel_job(job_id)`, `list_artifacts(job_id)`, `download_artifact(job_id, filename, format=)` (bytes) |
 | Datasets | `list_datasets`, `get_dataset`, `list_versions`, `activate_version`, `diff_versions`, `dataset_fields`, `query_dataset(dataset_id, filters, version_id=, limit=, cursor=)`, `extract_dataset`, `curate_dataset(dataset_id, operation, version_id=, record_ids=, field=, only_main_content=, include_tags=, exclude_tags=)`, `list_curations(dataset_id, limit=, cursor=)`, `quarantine_record`, `release_record`, `search`, `get_document` |
@@ -124,9 +124,10 @@ for asset in client.paginate(client.get_assets, job.job_id):
     data = client.download_asset(job.job_id, asset.asset_id)          # bytes: compare with asset.sha256
 ```
 
-Classes: `images`, `video`, `audio`, `documents`, `data`, `web_assets`. `max_credits` refuses an estimate above
-it (422 `budget_exceeded`); a key without usable egress gets 400 `egress_required`. A downloaded file's
-`filename` comes from the page: never use it as a path as-is (the CLI's `--out` sanitises it).
+Classes: `images`, `video`, `audio`, `documents`, `data`, `web_assets` (the default is these six) and `archives`,
+which is stored only when you ask for it. `max_credits` refuses an estimate above it (422 `budget_exceeded`); a key
+without usable egress gets 400 `egress_required`. A downloaded file's `filename` comes from the page: never use it as a
+path as-is (the CLI's `--out` sanitises it).
 
 ## Browser rendering
 
