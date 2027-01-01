@@ -87,3 +87,47 @@ test("a short secret is masked only where it stands alone", () => {
     { error: "***", markdown: "ab", data: { error: "ab" } });
   assert.equal(new KeyScrubber(null).withSecrets([]).text("ab"), "ab");
 });
+
+const refused = (text) => ({ status: 422, body: { error: { code: "invalid_request", message: text, details: { input: text } } } });
+const setPassword = (client, password) => client.setProxy({ scheme: "http", host: "proxy.example", port: 8000, username: "u",
+  password }).catch((exc) => exc);
+
+test("a credential that starts with another is masked whole", async () => {
+  const longer = "sk_test_key-AND-MORE";                                // the client's API key is "sk_test_key"
+  const error = await setPassword(makeClient([refused(`cannot use ${longer} here`)]).client, longer);
+  assert.equal(error.message, "cannot use *** here");
+  assert.deepEqual(error.details, { input: "cannot use *** here" });
+  for (const [first, second] of [["abcdefgh", "abcdefghXYZ"], ["abcdefghXYZ", "abcdefgh"]]) {
+    const scrubber = new KeyScrubber(first).withSecrets([second]);
+    assert.equal(scrubber.text("abcdefghXYZ, abcdefgh"), "***, ***");
+    assert.deepEqual(scrubber.errors({ error: "abcdefghXYZ" }), { error: "***" });
+  }
+});
+
+test("a secret of three characters is masked inside words too", async () => {
+  for (const secret of ["a+b", "abc", "p\u00e9z"]) {
+    const error = await setPassword(makeClient([refused(`cannot use X${secret}Y or ${secret}`)]).client, secret);
+    assert.equal(error.message, "cannot use X***Y or ***");
+    assert.ok(!inspect(error, { depth: 9 }).split("\n    at ")[0].includes(secret) && !JSON.stringify(error).includes(secret));
+  }
+});
+
+test("a short secret leaves an error's code and shape alone", async () => {
+  for (const secret of ["err", "age", "ode", "req"]) {
+    for (const body of [{ error: { code: "invalid_request", message: "no such host" } },
+      { code: "invalid_request", detail: "no such host" }]) {
+      const error = await setPassword(makeClient([{ status: 422, body }]).client, secret);
+      assert.deepEqual([error.code, error.message], ["invalid_request", "no such host"]);
+    }
+    const later = await setPassword(makeClient([{ status: 422, body: { code: `bad_${secret}`, detail: "x" } }]).client, secret);
+    assert.equal(later.code, "bad_***");                                // only the catalogue's own codes are left alone
+  }
+});
+
+test("masking the names of fields loses none", () => {
+  const scrubber = new KeyScrubber(null).withSecrets(["abcdefgh"]);
+  const fields = { abcdefgh: 1, "***": 2, ABCDEFGH: 3, "*** (2)": 4, x: { "abcdefgh-id": 5, "***-id": 6 } };
+  const shown = { "*** (3)": 1, "***": 2, "*** (4)": 3, "*** (2)": 4, x: { "***-id (2)": 5, "***-id": 6 } };
+  assert.deepEqual(scrubber.all(fields), shown);
+  assert.deepEqual(scrubber.errors({ details: fields, data: fields }), { details: shown, data: fields });
+});

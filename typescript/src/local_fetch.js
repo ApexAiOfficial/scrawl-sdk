@@ -25,6 +25,7 @@
 // ranges and loopback stay allowed: an intranet page or a local development server is what local fetch is for.
 
 import { ScrawlError } from "./errors.js";
+import { timeoutSignal } from "./timeout.js";
 import { VERSION } from "./version.js";
 
 export const USER_AGENT = `ScrawlSDK/${VERSION} (+localFetch)`;
@@ -232,9 +233,7 @@ export function robotsAllow(rules, url) {
 
 function init(timeoutMs) {
   const options = { headers: { "User-Agent": USER_AGENT }, redirect: "manual" };
-  if (timeoutMs > 0 && typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-    options.signal = AbortSignal.timeout(timeoutMs);
-  }
+  if (timeoutMs > 0 && typeof AbortSignal !== "undefined") options.signal = timeoutSignal(timeoutMs);
   return options;
 }
 

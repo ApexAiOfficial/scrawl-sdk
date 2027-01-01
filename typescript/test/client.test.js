@@ -283,6 +283,24 @@ test("a timeout stays a retried timeout, whatever your fetch calls it", async ()
   assert.equal((await shorter.client.getJob("j1")).status, "completed");
 });
 
+test("a timeout while reading an error's body is a timeout too", async () => {
+  const stalled = (rejectWith) => (_url, { signal }) => ({
+    status: 503, headers: new Headers(), text: () => new Promise((_, reject) => {
+      const socket = setTimeout(() => {}, 10_000);
+      signal.addEventListener("abort", () => { clearTimeout(socket); reject(rejectWith(signal)); });
+    }),
+  });
+  for (const reason of [(signal) => signal.reason, () => new DOMException("aborted", "AbortError")]) {
+    const { client, fetch } = makeClient([stalled(reason)], { timeoutMs: 20, maxRetries: 1 });
+    const error = await client.getJob("j1").catch((exc) => exc);
+    assert.ok(error instanceof APITimeoutError, String(error));
+    assert.equal(error.message, "Request timed out after 20 ms");
+    assert.equal(fetch.calls.length, 2);
+  }
+  const cut = () => ({ status: 503, headers: new Headers(), text: async () => { throw new TypeError("terminated"); } });
+  await assert.rejects(makeClient([cut], { maxRetries: 0 }).client.getJob("j1"), ServerError);   // the status is known
+});
+
 test("deadlines do not move when the system's date is set", async () => {
   const pending = { body: { job_id: "j1", status: "pending", done: false } };
   const finished = { body: { job_id: "j1", status: "completed", done: true } };
@@ -369,6 +387,22 @@ test("a keyed retry that meets its still-running first attempt (409) waits for t
   assert.equal(fetch.calls.length, 4);
   assert.equal(new Set(fetch.calls.map((call) => call.headers["Idempotency-Key"])).size, 1);
   assert.ok(sleeps.slice(1).every((ms) => ms >= 1000), String(sleeps));
+});
+
+test("waiting for a running first attempt (409) never sends after its deadline", async () => {
+  const real = performance.now;
+  let ahead = 0;
+  try {
+    performance.now = () => real.call(performance) + ahead;
+    const { client, fetch } = makeClient([{ status: 409, headers: { "Retry-After": "60" },
+      body: { error: { code: "conflict", message: "still in progress" } } }]);
+    client._sleep = async (ms) => { ahead += ms; };
+    await assert.rejects(client.scrape("https://e.example", { waitSeconds: 10 }), ConflictError);
+    assert.equal(fetch.calls.length, 1);
+    assert.ok(ahead <= 25_000, String(ahead));                 // waitSeconds and 15 s more, not Retry-After's 60
+  } finally {
+    performance.now = real;
+  }
 });
 
 test("waiting for a running first attempt (409) does not use up the retries", async () => {

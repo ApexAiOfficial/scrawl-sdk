@@ -169,3 +169,68 @@ def test_a_short_secret_is_masked_only_where_it_stands_alone() -> None:
     assert scrubber.errors({"error": "ab", "markdown": "ab", "data": {"error": "ab"}}) == \
         {"error": "***", "markdown": "ab", "data": {"error": "ab"}}
     assert KeyScrubber(None).with_secrets().text("ab") == "ab"
+
+
+def _refused(text: str) -> httpx.Response:
+    return httpx.Response(422, json={"error": {"code": "invalid_request", "message": text, "details": {"input": text}}})
+
+
+def _set_password(client: Any, password: str) -> Any:
+    return client.set_proxy(scheme="http", host="proxy.example", port=8000, username="u", password=password)
+
+
+async def test_a_credential_that_starts_with_another_is_masked_whole(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    longer = "sk-test" + "-AND-MORE"                                    # the clients' API key is "sk-test"
+    said = f"cannot use {longer} here"
+    with pytest.raises(ScrawlError) as caught:
+        _set_password(make_client(Recorder(_refused(said))), longer)
+    async with make_async_client(Recorder(_refused(said))) as client:
+        with pytest.raises(ScrawlError) as caught_async:
+            await _set_password(client, longer)
+    for error in (caught.value, caught_async.value):
+        assert (error.message, error.details) == ("cannot use *** here", {"input": "cannot use *** here"})
+    for first, second in (("abcdefgh", "abcdefghXYZ"), ("abcdefghXYZ", "abcdefgh")):
+        scrubber = KeyScrubber(first).with_secrets(second)
+        assert scrubber.text("abcdefghXYZ, abcdefgh") == scrubber.output("abcdefghXYZ, abcdefgh") == "***, ***"
+    monkeypatch.setenv("SCRAWL_AI_API_KEY", longer)
+    for argv in (["job", "j1"], ["doctor"]):                            # a command that does not send the longer one
+        cli_main(argv, client=make_client(Recorder(_refused(said))))
+        printed = capsys.readouterr()
+        assert "cannot use *** here" in printed.out + printed.err
+
+
+@pytest.mark.parametrize("secret", ["a+b", "abc", "p\u00e9z"])
+def test_a_secret_of_three_characters_is_masked_inside_words_too(
+        secret: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    said = f"cannot use X{secret}Y or {secret}"
+    with pytest.raises(ScrawlError) as caught:
+        _set_password(make_client(Recorder(_refused(said))), secret)
+    assert caught.value.message == "cannot use X***Y or ***" and secret not in repr(vars(caught.value))
+    monkeypatch.setenv("SCRAWL_AI_API_KEY", secret)
+    assert cli_main(["job", "j1"], client=make_client(Recorder(_refused(said)))) == 5
+    assert "cannot use X***Y or ***" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("secret", ["err", "age", "ode", "req"])
+def test_a_short_secret_leaves_an_errors_code_and_shape_alone(secret: str) -> None:
+    for answer in ({"error": {"code": "invalid_request", "message": "no such host"}},
+                   {"code": "invalid_request", "detail": "no such host"}):
+        with pytest.raises(ScrawlError) as caught:
+            _set_password(make_client(Recorder(httpx.Response(422, json=answer))), secret)
+        assert (caught.value.code, caught.value.message) == ("invalid_request", "no such host")
+    with pytest.raises(ScrawlError) as caught:                          # only the catalogue's own codes are left alone
+        _set_password(make_client(Recorder(httpx.Response(422, json={"code": f"bad_{secret}", "detail": "x"}))), secret)
+    assert caught.value.code == "bad_***"
+
+
+def test_masking_the_names_of_fields_loses_none(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    scrubber = KeyScrubber(None).with_secrets("abcdefgh")
+    fields = {"abcdefgh": 1, "***": 2, "ABCDEFGH": 3, "*** (2)": 4, "x": {"abcdefgh-id": 5, "***-id": 6}}
+    shown = {"*** (3)": 1, "***": 2, "*** (4)": 3, "*** (2)": 4, "x": {"***-id (2)": 5, "***-id": 6}}
+    assert scrubber.all(fields) == scrubber.output(fields) == shown
+    assert scrubber.errors({"details": fields, "data": fields}) == {"details": shown, "data": fields}
+    monkeypatch.setenv("SCRAWL_AI_API_KEY", "abcdefgh")
+    assert cli_main(["ai", "providers", "list"], client=make_client(Recorder(httpx.Response(200, json=fields)))) == 0
+    assert json.loads(capsys.readouterr().out) == shown

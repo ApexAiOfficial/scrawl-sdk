@@ -15,10 +15,11 @@ const CONTENT_FIELDS = new Set(["json", "data", "record", "records", "metadata",
 /** In a successful answer a shorter key (a dummy such as "test") is left alone; errors mask a key of any length. */
 const MIN_LENGTH = 8;
 /**
- * A secret you send is masked wherever it appears; one shorter than this only where it stands alone ("a" is a password
- * too, and it is in every other word).
+ * A secret you send is masked wherever it appears, inside a longer word too. One of one or two characters is masked only
+ * where no letter or digit touches it: "a" is a password too, but masking it in every word would leave no message to
+ * read, and a letter inside an ordinary word gives nothing away.
  */
-const MIN_SECRET_INSIDE_WORDS = 4;
+const MIN_SECRET_INSIDE_WORDS = 3;
 const INVISIBLE = "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2060\\ufeff]";
 /** What may sit between two characters of a key without hiding it from a reader: control and zero-width characters. */
 const BETWEEN = `${INVISIBLE}*`;
@@ -89,9 +90,28 @@ export function urlSecrets(url, ...more) {
   return [...new Set(found.flatMap((secret) => [secret, unquote(secret)]))].filter(Boolean);
 }
 
+/** Each of NAMES with its masked form, no two alike: where "***" is taken, the next is "*** (2)", so no field is lost. */
+function maskedNames(names, mask) {
+  const masked = new Map(names.map((name) => [name, mask(name)]));
+  const taken = new Set(names.filter((name) => masked.get(name) === name));
+  const count = new Map();
+  for (const [name, shown] of masked) {
+    if (shown === name) continue;
+    let unique = shown;
+    while (taken.has(unique)) {
+      count.set(shown, (count.get(shown) ?? 1) + 1);
+      unique = `${shown} (${count.get(shown)})`;
+    }
+    taken.add(unique);
+    masked.set(name, unique);
+  }
+  return masked;
+}
+
 /**
  * Replaces one API key, in any letter case, also percent-encoded, JSON-escaped or split by invisible characters.
- * `withSecrets` adds what one request sends (a proxy password, an AI provider key): masked at any length.
+ * `withSecrets` adds what one request sends (a proxy password, an AI provider key): masked at any length
+ * (`MIN_SECRET_INSIDE_WORDS` says where). Where one credential starts another, the longer one is masked.
  */
 export class KeyScrubber {
   #key = null;
@@ -106,10 +126,11 @@ export class KeyScrubber {
       this.#keyInOutput = apiKey.length >= MIN_LENGTH;
     }
     this.#secrets = secrets;
-    const key = this.#key ? [[...this.#key].map(character).join(BETWEEN)] : [];
+    const key = this.#key ? [[this.#key.length, [...this.#key].map(character).join(BETWEEN)]] : [];
     const forms = new Set(secrets.flatMap((secret) => [secret, secret.replaceAll("\\", "\\\\")]));
-    const patterns = [...forms].sort((a, b) => b.length - a.length).map(secretPattern);      // the longest first
-    const either = (sources) => (sources.length > 0 ? new RegExp(sources.join("|"), "gi") : null);
+    const patterns = [...forms].map((form) => [form.length, secretPattern(form)]);
+    const longestFirst = (sources) => [...sources].sort(([a], [b]) => b - a).map(([, source]) => source);
+    const either = (sources) => (sources.length > 0 ? new RegExp(longestFirst(sources).join("|"), "gi") : null);
     this.#pattern = either([...key, ...patterns]);
     this.#outputPattern = either([...(this.#keyInOutput ? key : []), ...patterns]);
   }
@@ -152,8 +173,9 @@ export class KeyScrubber {
         for (const item of source) target.push(copy(item, scrub));
         continue;
       }
+      const names = scrub ? maskedNames(Object.keys(source), mask) : null;
       for (const [key, item] of Object.entries(source)) {
-        const name = scrub ? mask(key) : key;
+        const name = names ? names.get(key) : key;
         const value = !scrub && CONTENT_FIELDS.has(key) ? item : copy(item, scrub || ERROR_FIELDS.has(key));
         // Defined, not assigned: an answer's "__proto__" is a field like any other.
         Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });

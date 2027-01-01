@@ -14,7 +14,8 @@ Built against contract digest
 - Both SDKs: an answer that repeats the proxy password or AI provider key its request sent can no longer show it. The
   errors of `set_proxy`, `add_proxy_pool_entry` and `set_ai_provider` (`setProxy`, `addProxyPoolEntry`,
   `setAiProvider`), and the error texts of their answers, show `***` instead, also when the answer writes the secret
-  URL-encoded or escaped.
+  URL-encoded or escaped, inside a longer word, or when the secret starts with your API key. Only a secret of one or
+  two characters is left alone inside a word.
 - CLI: the same for everything `scrawl ai` and `scrawl proxy` print, as text and as JSON; `scrawl proxy set`,
   `scrawl proxy pool add` and `scrawl ai providers set` printed the secret when the server's error repeated the
   request. The error texts of every command also mask the credentials in `SCRAWL_PROXY_URL` and `SCRAWL_AI_API_KEY`,
@@ -23,13 +24,21 @@ Built against contract digest
 ### Fixed
 - Both SDKs: waiting for a first attempt that still runs (409) no longer uses up `max_retries` / `maxRetries`. A
   timeout followed by such a wait and a proxy's 503 raised an error although the job was running.
+- Both SDKs: that wait ends at its deadline (the request's `wait_seconds` and 15 seconds more) also when the answer's
+  `Retry-After` is longer, and sends nothing after it. It could send the request once more, up to a minute later.
+- Both SDKs and the CLI: masking a field's name no longer drops the field when another one is called `***` too: it
+  is shown as `*** (2)`.
 - Python: `close()`, and leaving a `with` block, no longer close the `http_client` you passed: it is yours to close.
   If you relied on the client to close it, close it yourself.
 - Python: a deeply nested answer no longer raises `RecursionError`. JSON that Python itself cannot read is a
   `ScrawlError`; the CLI says so and exits with 5.
 - TypeScript: a request that the `fetch` you passed aborts rejects with `APIConnectionError` and is not sent again. It
   was reported as an `APITimeoutError` (a subclass) and retried. `localFetch` reports it as `fetch_failed`.
-- TypeScript: the wait helpers' deadlines no longer move when the system's date is set.
+- TypeScript: the wait helpers' deadlines no longer move when the system's date is set (in a runtime that has
+  `performance`, as every supported one does).
+- TypeScript: a timeout while an error's body is read is an `APITimeoutError`. It was reported as the error's status
+  with an empty message.
+- TypeScript: `localFetch` keeps to the client's timeout in a runtime without `AbortSignal.timeout` too.
 
 ### Documentation
 - The README's dataset example compares a job's status with the word the API sends, `completed`. It compared with
@@ -41,7 +50,8 @@ Built against contract digest
 ### Tests and tools
 - `tools/check_contracts.py` checks a response's values at every depth: required fields, types and enum values. The
   local fake API (`tools/fake_apexapi.py`) sends the contract's lower-case statuses and answers every covered
-  operation. The examples in the README and the guides run in both test suites.
+  operation. The Python and JavaScript examples in the README, the quickstart and the language guides run in the
+  test suites.
 
 ## Python 0.1.6 and TypeScript 0.1.7 (2026-12-22)
 

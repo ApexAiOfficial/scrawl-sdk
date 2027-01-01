@@ -212,6 +212,23 @@ test("a network failure or a timeout of the fetch is a ScrawlError", async () =>
   }
 });
 
+test("the fetch is bounded by the client's timeout where AbortSignal.timeout is missing too", async () => {
+  const { timeout } = AbortSignal;
+  try {
+    AbortSignal.timeout = undefined;
+    const { client, fetch } = makeClient([{ body: {} }], { timeoutMs: 20 });
+    const fetchPage = (_url, { signal }) => new Promise((resolve, reject) => {
+      const slow = setTimeout(() => resolve(new Response(PAGE)), 2_000);
+      signal?.addEventListener("abort", () => { clearTimeout(slow); reject(signal.reason); });
+    });
+    await assert.rejects(client.localFetch("https://members.example/lamp", { resolve: PUBLIC, fetchPage }),
+      (error) => error.code === "fetch_timeout");
+    assert.equal(fetch.calls.length, 0);
+  } finally {
+    AbortSignal.timeout = timeout;
+  }
+});
+
 test("the fetch is bounded by the client's timeout", async () => {
   const signals = [];
   const fetchPage = async (url, init = {}) => {

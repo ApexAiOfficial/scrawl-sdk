@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import copy
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import unquote
 
@@ -28,9 +28,10 @@ CONTENT_FIELDS = frozenset({"json", "data", "record", "records", "metadata", "va
 #: In a successful answer and in the CLI's output, a shorter key (a dummy such as "test") is left alone: masking it would
 #: garble ordinary text. A real key is far longer. Errors mask a key of any length.
 MIN_LENGTH = 8
-#: A secret you send is masked wherever it appears; one shorter than this only where it stands alone ("a" is a password
-#: too, and it is in every other word).
-MIN_SECRET_INSIDE_WORDS = 4
+#: A secret you send is masked wherever it appears, inside a longer word too. One of one or two characters is masked only
+#: where no letter or digit touches it: "a" is a password too, but masking it in every word would leave no message to
+#: read, and a letter inside an ordinary word gives nothing away.
+MIN_SECRET_INSIDE_WORDS = 3
 _INVISIBLE = "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u200b-\\u200f\\u2060\\ufeff]"
 #: What may sit between two characters of a key without hiding it from a reader: control and zero-width characters.
 _BETWEEN = _INVISIBLE + "*"
@@ -89,6 +90,23 @@ def url_secrets(url: str | None, *more: str | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(form for secret in found for form in (secret, unquote(secret)) if form))
 
 
+def _masked_names(names: Iterable[Any], mask: Callable[[str], str]) -> dict[Any, Any]:
+    """Each of NAMES with its masked form, no two alike: where "***" is taken, the next is "*** (2)", so no field is lost."""
+    masked = {name: mask(name) if isinstance(name, str) else name for name in names}
+    taken = {name for name, shown in masked.items() if shown == name}
+    count: dict[str, int] = {}
+    for name, shown in masked.items():
+        if shown == name:
+            continue
+        unique = shown
+        while unique in taken:
+            count[shown] = count.get(shown, 1) + 1
+            unique = f"{shown} ({count[shown]})"
+        taken.add(unique)
+        masked[name] = unique
+    return masked
+
+
 def mask_strings(root: Any, mask: Callable[[str], str], *, everything: bool) -> Any:
     """A copy of ROOT with MASK applied to its strings: EVERYTHING (a mapping's keys included), or only its error texts.
 
@@ -111,9 +129,10 @@ def mask_strings(root: Any, mask: Callable[[str], str], *, everything: bool) -> 
         if not isinstance(source, dict):
             target.extend(copied(item, scrub) for item in source)
             continue
+        names = _masked_names(dict.keys(source), mask) if scrub else {}
         for key, item in dict.items(source):
             if scrub:
-                target[mask(key) if isinstance(key, str) else key] = copied(item, True)
+                target[names[key]] = copied(item, True)
             else:
                 target[key] = item if key in CONTENT_FIELDS else copied(item, key in ERROR_FIELDS)
     return result
@@ -122,25 +141,28 @@ def mask_strings(root: Any, mask: Callable[[str], str], *, everything: bool) -> 
 class KeyScrubber:
     """Replaces one API key, in any letter case, also percent-encoded, JSON-escaped or split by invisible characters.
 
-    ``with_secrets`` adds what one request sends (a proxy password, an AI provider key): masked at any length.
+    ``with_secrets`` adds what one request sends (a proxy password, an AI provider key): masked at any length
+    (``MIN_SECRET_INSIDE_WORDS`` says where). Where one credential starts another, the longer one is masked.
     """
 
     def __init__(self, api_key: str | None) -> None:
-        self._key: str | None = None
+        self._key: str | None = None                     # the API key's pattern
+        self._key_length = len(api_key or "")
         self._secrets: tuple[str, ...] = ()
         self._key_in_output = False
         if api_key and KEY_CHARS.fullmatch(api_key):
             self._key = _BETWEEN.join(map(_character, api_key))
-            self._key_in_output = len(api_key) >= MIN_LENGTH
+            self._key_in_output = self._key_length >= MIN_LENGTH
         self._compile()
 
     def _compile(self) -> None:
         forms = {form for secret in self._secrets for form in (secret, secret.replace("\\", "\\\\"))}
-        secrets = [_secret_pattern(form) for form in sorted(forms, key=lambda form: (-len(form), form))]   # longest first
-        key = [self._key] if self._key else []
+        secrets = [(len(form), _secret_pattern(form)) for form in forms]
+        key = [(self._key_length, self._key)] if self._key else []
 
-        def either(patterns: list[str]) -> re.Pattern[str] | None:
-            return re.compile("|".join(patterns), re.IGNORECASE) if patterns else None
+        def either(patterns: list[tuple[int, str]]) -> re.Pattern[str] | None:
+            longest_first = [pattern for _, pattern in sorted(patterns, key=lambda item: (-item[0], item[1]))]
+            return re.compile("|".join(longest_first), re.IGNORECASE) if patterns else None
 
         self._pattern = either(key + secrets)
         self._output_pattern = either((key if self._key_in_output else []) + secrets)

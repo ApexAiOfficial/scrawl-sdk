@@ -42,7 +42,7 @@ from ._errors import (
     ScrawlError,
 )
 from ._objects import unwrap
-from ._scrub import MIN_LENGTH, KeyScrubber, mask_strings, url_secrets
+from ._scrub import KeyScrubber, mask_strings, url_secrets
 from ._version import __version__
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CONFIG, EXIT_PENDING, EXIT_ERROR = 0, 1, 2, 3, 4, 5
@@ -96,9 +96,16 @@ def _mask_secrets(*secrets: str) -> None:
 
 
 def _environment_secrets() -> tuple[str, ...]:
-    """The AI key and the proxy's credentials in the default variables (a dummy AI key is left alone)."""
-    key = os.environ.get(DEFAULT_AI_KEY_ENV, "").strip()
-    return url_secrets(os.environ.get(DEFAULT_PROXY_URL_ENV), key if len(key) >= MIN_LENGTH else None)
+    """The AI key and the proxy's credentials in the default variables."""
+    return url_secrets(os.environ.get(DEFAULT_PROXY_URL_ENV), os.environ.get(DEFAULT_AI_KEY_ENV, "").strip())
+
+
+def _opened(client: Scrawl | None) -> Scrawl:
+    """CLIENT, or a new one, that hides the environment's credentials in an error too: hiding only its API key there would
+    leave the rest of a longer credential that starts with it."""
+    client = client or Scrawl()
+    client._t.scrubber = client._t.scrubber.with_secrets(*_environment_secrets())
+    return client
 
 
 def _safe(text: str) -> str:
@@ -854,7 +861,7 @@ def _cmd_doctor(client: Scrawl | None, args: argparse.Namespace) -> int:
 
     owned = client is None
     try:
-        client = client or Scrawl()
+        client = _opened(client)
     except ConfigurationError as exc:
         add("proxy_env" if "HTTPS_PROXY" in str(exc) else "base_url", "fail", str(exc))
         return _doctor_report(checks, os.environ.get("SCRAWL_BASE_URL"), args.json, EXIT_CONFIG)
@@ -1324,15 +1331,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, client: Scrawl | None = None) -> int:
     """Run the CLI; returns the exit code."""
     args = build_parser().parse_args(argv)
-    _scrubber.set(client._t.scrubber if client else
-                  KeyScrubber((os.environ.get("SCRAWL_API_KEY") or "").strip()))
+    _scrubber.set(KeyScrubber(client._t.api_key if client else (os.environ.get("SCRAWL_API_KEY") or "").strip()))
     if args.command in ("ai", "proxy"):
         _mask_secrets(*_environment_secrets())
     try:
         if args.handler is _cmd_doctor:
             return _cmd_doctor(client, args)
         owned = client is None
-        client = client or Scrawl()
+        client = _opened(client)
         try:
             return args.handler(client, args)
         finally:

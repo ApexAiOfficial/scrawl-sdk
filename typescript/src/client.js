@@ -13,6 +13,7 @@ import {
 } from "./errors.js";
 import { KEY_CHARS, KeyScrubber, urlSecrets } from "./scrub.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_REDIRECTS, fetchPage } from "./local_fetch.js";
+import { timeoutSignal } from "./timeout.js";
 import { VERSION } from "./version.js";
 
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8088"; // loopback; set SCRAWL_BASE_URL to your Scrawl endpoint
@@ -122,16 +123,12 @@ function itemsOf(page) {
   return [];
 }
 
-/** Milliseconds on a clock that only moves forward: a deadline must not move when the system's date is set. */
+/**
+ * Milliseconds on a clock that only moves forward: a deadline must not move when the system's date is set. Every
+ * supported runtime has `performance`; one without it has no such clock to offer, so only the date is left.
+ */
 function now() {
   return globalThis.performance?.now?.() ?? Date.now();
-}
-
-function timeoutSignal(ms) {
-  if (typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
-  const controller = new AbortController();
-  setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), ms).unref?.();
-  return controller.signal;
 }
 
 /** The Scrawl client. `const client = new Scrawl(); await client.scrape("https://example.com")`. */
@@ -689,7 +686,7 @@ export class Scrawl {
             const data = raw && res.status < 400 ? await res.arrayBuffer() : await res.text();
             response = { status: res.status, headers: res.headers, body: data };
           } catch (exc) {
-            if (res.status < 400 || (exc?.name === "AbortError" && !signal.aborted)) throw exc;
+            if (res.status < 400 || exc?.name === "AbortError" || exc?.name === "TimeoutError") throw exc;
             response = { status: res.status, headers: res.headers, body: "" };   // keep the status and Retry-After
           }
         }
@@ -706,8 +703,8 @@ export class Scrawl {
       if (aborted) throw error;                            // never retried: you asked for the request to stop
       if (response?.status === 409 && keyed && now() < replayDeadline
           && !neverRetry(codeOf(jsonBody(response.body)))) {
-        await this._sleep(Math.max(1000, this._delay(0, response)));
-        continue;                                          // the first attempt still runs: not a failure, so not a retry
+        await this._sleep(Math.min(Math.max(1000, this._delay(0, response)), Math.max(0, replayDeadline - now())));
+        if (now() < replayDeadline) continue;              // the first attempt still runs: not a failure, so not a retry
       }
       const canRetry = (method === "GET" || keyed) && attempt < this.maxRetries;
       if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, scrubber);
@@ -775,7 +772,8 @@ function decode(response, raw, scrubber) {
     } catch {
       body = { detail: scrubber.text(String(response.body)).slice(0, 500) };   // scrubbed first: a cut key is still a key
     }
-    throw errorFor(response.status, scrubber.all(body), { requestId, retryAfter: retryAfterSeconds(response.headers) });
+    throw errorFor(response.status, body, { requestId, retryAfter: retryAfterSeconds(response.headers),
+      mask: (value) => scrubber.all(value) });
   }
   if (raw) return response.body;
   if (response.status === 204 || !response.body) return null;

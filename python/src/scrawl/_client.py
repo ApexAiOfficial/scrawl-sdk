@@ -632,6 +632,10 @@ class _Transport:
         return (response.status_code == 409 and request.idempotency_key is not None and time.monotonic() < deadline
                 and not never_retry(code_of(_json_body(response))))
 
+    def replay_pause(self, response: httpx.Response, deadline: float) -> float:
+        """How long to wait before asking again for a running first attempt's answer: never past DEADLINE."""
+        return min(max(1.0, self.delay(0, response)), max(0.0, deadline - time.monotonic()))
+
     def delay(self, attempt: int, response: httpx.Response | None) -> float:
         retry_after = _retry_after(response) if response is not None else None
         if retry_after is not None:
@@ -682,8 +686,8 @@ class _Transport:
                 body = response.json()
             except (ValueError, RecursionError):
                 body = {"detail": scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
-            raise error_for(response.status_code, scrubber.all(body), request_id=request_id,
-                            retry_after=_retry_after(response))
+            raise error_for(response.status_code, body, request_id=request_id, retry_after=_retry_after(response),
+                            mask=scrubber.all)
         if request.raw:
             return response.content
         if response.status_code == 204 or not response.content:
@@ -785,8 +789,9 @@ class Scrawl(_Endpoints):
                     raise
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
-                    time.sleep(max(1.0, self._t.delay(0, response)))
-                    continue                             # the first attempt still runs: not a failure, so not a retry
+                    time.sleep(self._t.replay_pause(response, replay_deadline))
+                    if time.monotonic() < replay_deadline:
+                        continue                         # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)
@@ -905,8 +910,9 @@ class AsyncScrawl(_Endpoints):
                     raise
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
-                    await asyncio.sleep(max(1.0, self._t.delay(0, response)))
-                    continue                             # the first attempt still runs: not a failure, so not a retry
+                    await asyncio.sleep(self._t.replay_pause(response, replay_deadline))
+                    if time.monotonic() < replay_deadline:
+                        continue                         # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)

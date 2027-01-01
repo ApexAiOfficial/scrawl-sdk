@@ -54,8 +54,10 @@ from it and the catalogue.
 - **The CLI.** Every covered operation has a CLI command that reaches it, checked against an in-memory fake API
   (`tools/fake_apexapi.py`) that validates each request against the contract and each of its own answers
   against the response schemas: required fields, types and enum values, in nested objects and lists too.
-- **Examples.** Every example in both languages, and every code example in the README and the guides, runs to
-  completion against that fake API.
+- **Examples.** Every program in `python/examples` and `typescript/examples` runs to completion against that fake
+  API. So does every Python and JavaScript block of the README, the two packages' READMEs, the
+  [quickstart](quickstart.md) and the [Python](python.md) and [TypeScript](typescript.md) guides. Shell commands and
+  the other pages' blocks are not run.
 - **Error catalogue.** `contracts/apexapi_errors.json` is read strictly: `schema_version` 1, the `fields` and
   `surfaces` glossaries, and an `errors` list of `{code, http_status, retryable, description, surfaces}`. Any
   other shape (a missing or extra key, a wrong type, a duplicate code, an unknown surface) fails the gate, and

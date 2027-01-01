@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -10,8 +12,10 @@ import pytest
 from conftest import Recorder, body, make_async_client, make_client
 
 from scrawl import (
+    APITimeoutError,
     AsyncScrawl,
     ConfigurationError,
+    ConflictError,
     RateLimitError,
     Scrawl,
     ScrawlError,
@@ -306,6 +310,40 @@ def test_waiting_for_a_running_first_attempt_ends_at_its_deadline(monkeypatch) -
     with pytest.raises(ScrawlError) as caught:
         client.scrape("https://e.example", wait_seconds=10)
     assert caught.value.code == "conflict" and 25.0 <= clock[0] - 1000.0 < 30.0 and len(sent) > 3
+
+
+async def test_waiting_for_a_running_first_attempt_never_sends_after_its_deadline(monkeypatch) -> None:
+    real, ahead, sent = time.monotonic, [0.0], []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(409, headers={"Retry-After": "60"},
+                              json={"error": {"code": "conflict", "message": "still in progress"}})
+
+    async def sleep(seconds: float) -> None:
+        ahead[0] += seconds
+
+    monkeypatch.setattr("scrawl._client.time.monotonic", lambda: real() + ahead[0])
+    monkeypatch.setattr("scrawl._client.time.sleep", lambda seconds: ahead.__setitem__(0, ahead[0] + seconds))
+    monkeypatch.setattr("scrawl._client.asyncio.sleep", sleep)
+    with pytest.raises(ConflictError):
+        make_client(handler).scrape("https://e.example", wait_seconds=10)
+    assert len(sent) == 1 and ahead[0] <= 25.0                           # wait_seconds and 15 s more, not Retry-After's 60
+    ahead[0] = 0.0
+    async with make_async_client(handler) as client:
+        with pytest.raises(ConflictError):
+            await client.scrape("https://e.example", wait_seconds=10)
+    assert len(sent) == 2 and ahead[0] <= 25.0
+
+
+def test_a_timeout_while_reading_an_error_is_a_timeout() -> None:
+    class Stalled(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield b'{"error":'
+            raise httpx.ReadTimeout("timed out")
+
+    with pytest.raises(APITimeoutError):
+        make_client(lambda request: httpx.Response(503, stream=Stalled()), max_retries=0).get_job("j1")
 
 
 def test_scrawls_own_5xx_on_a_keyed_submit_is_final_but_a_proxys_is_retried(monkeypatch) -> None:
