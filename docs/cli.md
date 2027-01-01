@@ -154,7 +154,9 @@ scrawl proxy pool remove provider-a
 
 The URL is `scheme://[user:pass@]host:port` with `http`, `https`, `socks5` or `socks5h`. For both `proxy set`
 and `proxy pool add`, it is never a command-line argument: use `--url-env` or `--url-stdin`. Proxy passwords are
-never returned, and the CLI masks unexpected URL userinfo defensively.
+never returned. In everything an `ai` or `proxy` command prints, and in the error texts of every other command, the CLI
+shows `***` for the password or AI key it read (and for those in `SCRAWL_PROXY_URL` and `SCRAWL_AI_API_KEY`) and for
+the user name and password of any proxy URL, also when a server's error repeats the request.
 
 ## Your AI providers
 

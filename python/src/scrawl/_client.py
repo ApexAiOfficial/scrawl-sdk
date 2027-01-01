@@ -39,7 +39,7 @@ from ._errors import (
 )
 from . import _local_fetch as _local
 from ._objects import ScrawlObject, wrap
-from ._scrub import KEY_CHARS, KeyScrubber
+from ._scrub import KEY_CHARS, KeyScrubber, url_secrets
 from ._version import __version__
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8088"      # loopback; set SCRAWL_BASE_URL to your Scrawl endpoint
@@ -61,6 +61,8 @@ class _Request:
     path: str
     params: dict[str, Any] = field(default_factory=dict)
     json: Any = field(default=None, repr=False)     # may carry credentials (a proxy URL, an AI key)
+    #: The credentials in ``json``: masked wherever an answer to this request, or an error about it, repeats them.
+    secrets: tuple[str, ...] = field(default=(), repr=False)
     idempotency_key: str | None = None
     raw: bool = False
     auth: bool = True
@@ -243,7 +245,8 @@ class _Endpoints:
                         base_url: str | None = None) -> Any:
         """Create or replace an AI provider profile (the key is stored encrypted, never returned)."""
         body = _clean({"provider": provider, "api_key": api_key, "model": model, "base_url": base_url})
-        return self._call(_Request("PUT", f"/v1/ai/providers/{_seg(profile)}", json=body))
+        return self._call(_Request("PUT", f"/v1/ai/providers/{_seg(profile)}", json=body,
+                                   secrets=url_secrets(base_url, api_key)))
 
     def delete_ai_provider(self, profile: str) -> Any:
         """Delete an AI provider profile."""
@@ -276,7 +279,8 @@ class _Endpoints:
         """
         body = _clean({"url": url, "scheme": scheme, "host": host, "port": port, "username": username,
                        "password": password, "label": label})
-        return self._call(_Request("PUT", "/v1/proxy", json=body))
+        return self._call(_Request("PUT", "/v1/proxy", json=body,
+                                   secrets=url_secrets(url, password or username)))
 
     def test_proxy(self) -> Any:
         """Send one real HTTPS request through your proxy; a pass (``ok``) unlocks scraping."""
@@ -293,7 +297,8 @@ class _Endpoints:
     def add_proxy_pool_entry(self, url: str, *, label: str | None = None, pool_id: str | None = None) -> Any:
         """Add a proxy URL to the pool; it carries jobs only after :meth:`test_proxy_pool_entry` passes."""
         return self._call(_Request("POST", "/v1/proxy-pool",
-                                   json=_clean({"url": url, "label": label, "pool_id": pool_id})))
+                                   json=_clean({"url": url, "label": label, "pool_id": pool_id}),
+                                   secrets=url_secrets(url)))
 
     def test_proxy_pool_entry(self, entry_ref: str) -> Any:
         """Test a pool entry; a pass makes it active."""
@@ -583,9 +588,9 @@ class _Transport:
             headers["Idempotency-Key"] = request.idempotency_key
         return headers
 
-    def failure(self, exc: httpx.HTTPError) -> ScrawlError:
+    def failure(self, request: _Request, exc: httpx.HTTPError) -> ScrawlError:
         """The error for a request that got no response, with the API key scrubbed from the library's text."""
-        text = self.scrubber.text(str(exc))
+        text = self.scrubber.with_secrets(*request.secrets).text(str(exc))
         if isinstance(exc, httpx.RemoteProtocolError) and "location header" in text.lower():
             return self._refused(None, None)             # httpx reads a redirect's target even when it does not follow it
         if isinstance(exc, httpx.TimeoutException):
@@ -642,7 +647,7 @@ class _Transport:
             return None
         return self._refused(None, None)
 
-    def redirect_refusal(self, response: httpx.Response) -> ScrawlError:
+    def redirect_refusal(self, response: httpx.Response, scrubber: KeyScrubber) -> ScrawlError:
         """The error for a redirect answer: its status and the origin it points at, never the target's path or query
         (they may carry a token). The TypeScript SDK's error for the same answer is the same."""
         origin = None
@@ -655,7 +660,7 @@ class _Transport:
                 host, port = None, None
             if host and target.scheme in ("http", "https"):
                 name = f"[{host}]" if ":" in host else host
-                origin = self.scrubber.text(f"{target.scheme}://{name}" + (f":{port}" if port else ""))
+                origin = scrubber.text(f"{target.scheme}://{name}" + (f":{port}" if port else ""))
         return self._refused(response.status_code, origin)
 
     @staticmethod
@@ -667,15 +672,16 @@ class _Transport:
             status=status, code=REDIRECT_REFUSED, details={"origin": origin} if origin else None)
 
     def decode(self, request: _Request, response: httpx.Response) -> Any:
+        scrubber = self.scrubber.with_secrets(*request.secrets)
         if response.status_code in REDIRECT_STATUSES:
-            raise self.redirect_refusal(response)
-        request_id = self.scrubber.all(response.headers.get("X-Request-ID"))
+            raise self.redirect_refusal(response, scrubber)
+        request_id = scrubber.all(response.headers.get("X-Request-ID"))
         if response.status_code >= 400:
             try:
                 body = response.json()
             except ValueError:
-                body = {"detail": self.scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
-            raise error_for(response.status_code, self.scrubber.all(body), request_id=request_id,
+                body = {"detail": scrubber.text(response.text)[:500]}     # scrubbed first: a cut key is still a key
+            raise error_for(response.status_code, scrubber.all(body), request_id=request_id,
                             retry_after=_retry_after(response))
         if request.raw:
             return response.content
@@ -688,7 +694,7 @@ class _Transport:
         if not is_json:
             raise ScrawlError("The API returned a response that is not JSON", status=response.status_code,
                               request_id=request_id)
-        return _with_job_defaults(request, _check_engine(request, wrap(self.scrubber.errors(data)), self.scrubber))
+        return _with_job_defaults(request, _check_engine(request, wrap(scrubber.errors(data)), scrubber))
 
 
 def _retry_after(response: httpx.Response) -> float | None:
@@ -767,7 +773,7 @@ class Scrawl(_Endpoints):
                                               params=request.params or None, json=request.json, headers=headers,
                                               follow_redirects=False)       # whatever your own http_client does
             except httpx.HTTPError as exc:
-                error: ScrawlError | None = self._t.failure(exc)
+                error: ScrawlError | None = self._t.failure(request, exc)
             except (UnicodeError, httpx.InvalidURL) as exc:
                 error = self._t.unreadable_redirect(request, exc)
                 if error is None:
@@ -885,7 +891,7 @@ class AsyncScrawl(_Endpoints):
                                                     params=request.params or None, json=request.json,
                                                     headers=headers, follow_redirects=False)
             except httpx.HTTPError as exc:
-                error: ScrawlError | None = self._t.failure(exc)
+                error: ScrawlError | None = self._t.failure(request, exc)
             except (UnicodeError, httpx.InvalidURL) as exc:
                 error = self._t.unreadable_redirect(request, exc)
                 if error is None:

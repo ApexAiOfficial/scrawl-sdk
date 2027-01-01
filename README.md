@@ -164,6 +164,7 @@ Both SDKs and the CLI read the same environment variables:
 | `SCRAWL_BASE_URL` | SDKs, CLI | The Scrawl endpoint ApexAi provides for your account, for example `https://scrawl.example`. Default: `http://127.0.0.1:8088`, a loopback address (there is no built-in remote default) |
 | `SCRAWL_ALLOW_INSECURE_HTTP` | SDKs, CLI | `1` allows plain HTTP to a host that is not this machine (trusted networks only) |
 | `SCRAWL_AI_API_KEY` | CLI | Default source of your AI provider key for `scrawl ai providers set` |
+| `SCRAWL_PROXY_URL` | CLI | Default source of your proxy URL for `scrawl proxy set` and `scrawl proxy pool add` |
 
 Or pass options to the client:
 
@@ -499,7 +500,8 @@ items: after `batch_scrape(..., engine="browser")`, compare each finished item's
 
 Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError` or one of its subclasses, carrying
 `status`, `code` (the API's stable machine code), `message`, `request_id` / `requestId`, `details`, and
-`retry_after` / `retryAfter` when the response supplied `Retry-After`. If an answer repeats your API key, the error shows `***` in its place.
+`retry_after` / `retryAfter` when the response supplied `Retry-After`. If an answer repeats your API key,
+or the proxy password or AI provider key that the request sent, the error shows `***` in its place.
 
 | HTTP status | Class (both SDKs) | Typical codes |
 | --- | --- | --- |
@@ -610,10 +612,10 @@ Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`,
   cannot print it.
 - **Your AI provider key** is sent to Scrawl when you set a profile; Scrawl stores it encrypted and returns only
   a fingerprint. The CLI reads it only from an environment variable or stdin, and its usage
-  errors never repeat what you typed.
+  errors never repeat what you typed. If an answer repeats the key, the SDKs' errors and the CLI's output show `***`.
 - **Your proxy password** is write-only. The proxy and pool APIs return redacted URLs; the CLI also masks URL
   userinfo defensively and reads URLs for `proxy set` and `proxy pool add` only from an environment variable or
-  stdin, never argv.
+  stdin, never argv. If an answer repeats the password, the SDKs' errors and the CLI's output show `***`.
 - **What is contacted.** The SDKs and the CLI send requests to the Scrawl endpoint at your base URL, with a
   `User-Agent` naming the SDK and its version (`scrawl-python/0.1.6`, `scrawl-ts/0.1.7`). Only local fetch
   (`local_fetch`, `localFetch`, `scrawl local-fetch`) also contacts another site: the page you ask for and its

@@ -79,4 +79,5 @@ argument is never echoed back, in case it was a pasted secret (no usage error re
 | `SCRAWL_BASE_URL` | SDKs, CLI | The Scrawl endpoint for your account (default: a loopback address) |
 | `SCRAWL_ALLOW_INSECURE_HTTP` | SDKs, CLI | `1` allows plain HTTP to a non-loopback host |
 | `SCRAWL_AI_API_KEY` | CLI | Default source of the provider key for `scrawl ai providers set` |
+| `SCRAWL_PROXY_URL` | CLI | Default source of the proxy URL for `scrawl proxy set` and `scrawl proxy pool add` |
 | `SCRAWL_LIVE_*` | tests | The live compatibility suite (see [compatibility](compatibility.md)) |

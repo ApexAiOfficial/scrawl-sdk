@@ -6,7 +6,7 @@ Every failed call raises (Python) or rejects with (TypeScript) a `ScrawlError`. 
 | --- | --- | --- | --- |
 | HTTP status | `status` | `status` | `None`/`null` when no response arrived |
 | Code | `code` | `code` | The API's stable machine code, a plain string (see the table below) |
-| Message | `message` | `message` | Human-readable; if the answer repeats your API key, it shows `***` instead |
+| Message | `message` | `message` | Human-readable; if the answer repeats your API key, or the proxy password or AI provider key the request sent, it shows `***` instead |
 | Request ID | `request_id` | `requestId` | From the `X-Request-ID` header, else from the error body; quote it when you report a problem |
 | Details | `details` | `details` | Extra structure, e.g. the fields a 422 rejected |
 | Retry after | `retry_after` | `retryAfter` | Seconds, on any error whose response supplied `Retry-After` |

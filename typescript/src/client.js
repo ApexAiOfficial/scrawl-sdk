@@ -11,7 +11,7 @@
 import {
   APIConnectionError, APITimeoutError, ConfigurationError, ErrorCode, ScrawlError, codeOf, errorFor, neverRetry,
 } from "./errors.js";
-import { KEY_CHARS, KeyScrubber } from "./scrub.js";
+import { KEY_CHARS, KeyScrubber, urlSecrets } from "./scrub.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_REDIRECTS, fetchPage } from "./local_fetch.js";
 import { VERSION } from "./version.js";
 
@@ -251,7 +251,7 @@ export class Scrawl {
   /** Create or replace an AI provider profile (the key is stored encrypted, never returned). */
   async setAiProvider(profile, { provider, apiKey, model, baseUrl } = {}) {
     const json = clean({ provider, api_key: apiKey, model, base_url: baseUrl });
-    return this._call({ method: "PUT", path: `/v1/ai/providers/${seg(profile)}`, json });
+    return this._call({ method: "PUT", path: `/v1/ai/providers/${seg(profile)}`, json, secrets: urlSecrets(baseUrl, apiKey) });
   }
 
   /** Delete an AI provider profile. */
@@ -286,7 +286,7 @@ export class Scrawl {
    */
   async setProxy({ url, scheme, host, port, username, password, label } = {}) {
     const json = clean({ url, scheme, host, port, username, password, label });
-    return this._call({ method: "PUT", path: "/v1/proxy", json });
+    return this._call({ method: "PUT", path: "/v1/proxy", json, secrets: urlSecrets(url, password || username) });
   }
 
   /** Send one real HTTPS request through your proxy; a pass (`ok`) unlocks scraping. */
@@ -306,7 +306,8 @@ export class Scrawl {
 
   /** Add a proxy URL to the pool; it carries jobs only after testProxyPoolEntry() passes. */
   async addProxyPoolEntry({ url, label, poolId } = {}) {
-    return this._call({ method: "POST", path: "/v1/proxy-pool", json: clean({ url, label, pool_id: poolId }) });
+    return this._call({ method: "POST", path: "/v1/proxy-pool", json: clean({ url, label, pool_id: poolId }),
+      secrets: urlSecrets(url) });
   }
 
   /** Test a pool entry; a pass makes it active. */
@@ -620,22 +621,17 @@ export class Scrawl {
     return headers;
   }
 
-  /** A library's error text with the API key replaced: some quote the header value they refused. */
-  _scrub(text) {
-    return SCRUBBERS.get(this).text(String(text));
-  }
-
   /**
    * The error for a redirect answer: its status and the origin it points at, never the target's path or query (they
    * may carry a token). Built inside the request's try block, so it never throws.
    */
-  _redirectRefusal(res, url) {
+  _redirectRefusal(res, url, scrubber) {
     const opaque = res.type === "opaqueredirect" || res.status === 0;
     let origin = null;
     try {
       const location = opaque ? null : res.headers?.get("location");
       const parsed = location ? new URL(location, url) : null;
-      if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) origin = this._scrub(parsed.origin);
+      if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) origin = scrubber.text(parsed.origin);
     } catch {
       origin = null;                                   // an unusable Location header: say so, quote nothing
     }
@@ -663,6 +659,8 @@ export class Scrawl {
     const headers = this._headers(request);
     const body = json === undefined ? undefined : JSON.stringify(json);    // a local error, never retried
     const keyed = Boolean(request.idempotencyKey);
+    // The credentials this request sends: masked wherever its answer, or an error about it, repeats them.
+    const scrubber = SCRUBBERS.get(this).withSecrets(request.secrets ?? []);
     // A keyed submit whose first attempt is still running answers 409: wait for its stored response.
     const replayDeadline = Date.now() + ((json?.wait_seconds ?? 60) + 15) * 1000;
     let attempt = 0;
@@ -674,7 +672,7 @@ export class Scrawl {
         // "manual": fetch would otherwise re-send this request, headers and body included, to the redirect's target.
         const res = await this._fetch(url, { method, headers, body, redirect: "manual", signal: timeoutSignal(this.timeoutMs) });
         if (isRedirect(res)) {
-          refusal = this._redirectRefusal(res, url);
+          refusal = this._redirectRefusal(res, url, scrubber);
           dropBody(res);
         } else {
           try {
@@ -688,7 +686,7 @@ export class Scrawl {
       } catch (exc) {
         error = exc?.name === "TimeoutError" || exc?.name === "AbortError"
           ? new APITimeoutError(`Request timed out after ${this.timeoutMs} ms`)
-          : new APIConnectionError(`Connection failed: ${this._scrub(exc?.message ?? exc)}`);
+          : new APIConnectionError(`Connection failed: ${scrubber.text(String(exc?.message ?? exc))}`);
       }
       if (refusal) throw refusal;                          // never retried: a retry would meet the same redirect
       if (response?.status === 409 && keyed && Date.now() < replayDeadline
@@ -697,7 +695,7 @@ export class Scrawl {
         continue;                                          // the first attempt still runs: not a failure, so not a retry
       }
       const canRetry = (method === "GET" || keyed) && attempt < this.maxRetries;
-      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, SCRUBBERS.get(this));
+      if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, scrubber);
       if (error && !canRetry) throw error;
       await this._sleep(this._delay(attempt, response));
       attempt += 1;
