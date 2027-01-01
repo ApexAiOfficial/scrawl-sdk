@@ -56,7 +56,8 @@ The SDKs retry for you, with backoff that honours `Retry-After` in either delay-
 - **Submits that start work** (scrape, map, batch, crawl, dataset and asset extraction) carry an
   `Idempotency-Key`, so a retry never starts the work twice. They retry on 429, network errors and a
   proxy's 502/503/504. A 5xx in Scrawl's own error format is final: the key now records that outcome.
-  When a retry meets the first attempt still running (409), the SDK waits for its stored response.
+  When a retry meets the first attempt still running (409), the SDK waits for its stored response;
+  those waits do not use up `max_retries` / `maxRetries`.
 - **Other POSTs** and other 4xx are never retried.
 - **A code marked not retryable is never retried**, whatever its status, on a GET or a submit: the error is
   raised (or rejected) at once. That includes `submission_failed` and `settlement_failed`, after which a

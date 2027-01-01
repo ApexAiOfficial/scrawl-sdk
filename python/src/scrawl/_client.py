@@ -775,8 +775,7 @@ class Scrawl(_Endpoints):
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
                     time.sleep(max(1.0, self._t.delay(0, response)))
-                    attempt += 1
-                    continue
+                    continue                             # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)
@@ -894,8 +893,7 @@ class AsyncScrawl(_Endpoints):
             else:
                 if self._t.waits_for_replay(request, response, replay_deadline):
                     await asyncio.sleep(max(1.0, self._t.delay(0, response)))
-                    attempt += 1
-                    continue
+                    continue                             # the first attempt still runs: not a failure, so not a retry
                 if not (self._t.retryable(request) and attempt < self._t.max_retries
                         and self._t.retry_response(request, response)):
                     return self._t.decode(request, response)

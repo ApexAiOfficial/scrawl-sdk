@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import httpx
 import pytest
@@ -256,6 +257,54 @@ def test_a_keyed_retry_that_meets_its_running_first_attempt_waits_for_the_replay
     assert client.scrape("https://e.example", wait_seconds=10).status == "completed"
     assert len(sent) == 4 and len({r.headers["Idempotency-Key"] for r in sent}) == 1
     assert all(seconds >= 1.0 for seconds in slept[1:])
+
+
+def _two_failures_around_a_wait(*more: Any) -> list[Any]:
+    """A timeout, the first attempt found still running twice, then a proxy's 503: two failures, so two retries."""
+    busy = {"error": {"code": "conflict", "message": "still in progress"}}
+    return [httpx.ReadTimeout("timed out"), httpx.Response(409, json=busy), httpx.Response(409, json=busy),
+            httpx.Response(503, text="<html>"), *more,
+            httpx.Response(200, json={"job_id": "j1", "status": "completed", "url": "https://e.example"})]
+
+
+def test_waiting_for_a_running_first_attempt_does_not_use_up_the_retries(monkeypatch) -> None:
+    client, sent, _ = _scripted(_two_failures_around_a_wait(), monkeypatch)
+    assert client.scrape("https://e.example").status == "completed"
+    assert len(sent) == 5 and len({r.headers["Idempotency-Key"] for r in sent}) == 1
+    client, sent, _ = _scripted(_two_failures_around_a_wait(httpx.Response(503, text="<html>")), monkeypatch)
+    with pytest.raises(ServerError):                                     # a third failure is still one too many
+        client.scrape("https://e.example")
+    assert len(sent) == 5
+
+
+async def test_the_async_client_keeps_its_retries_while_it_waits_too(monkeypatch) -> None:
+    replies, keys = _two_failures_around_a_wait(), set()
+
+    async def no_sleep(seconds: float) -> None:
+        pass
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        keys.add(request.headers["Idempotency-Key"])
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr("scrawl._client.asyncio.sleep", no_sleep)
+    async with make_async_client(handler) as client:
+        assert (await client.scrape("https://e.example")).status == "completed"
+    assert not replies and len(keys) == 1
+
+
+def test_waiting_for_a_running_first_attempt_ends_at_its_deadline(monkeypatch) -> None:
+    clock = [1000.0]
+    client, sent, _ = _scripted([httpx.Response(409, json={"error": {"code": "conflict", "message": "running"}})],
+                                monkeypatch)
+    monkeypatch.setattr("scrawl._client.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("scrawl._client.time.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    with pytest.raises(ScrawlError) as caught:
+        client.scrape("https://e.example", wait_seconds=10)
+    assert caught.value.code == "conflict" and 25.0 <= clock[0] - 1000.0 < 30.0 and len(sent) > 3
 
 
 def test_scrawls_own_5xx_on_a_keyed_submit_is_final_but_a_proxys_is_retried(monkeypatch) -> None:

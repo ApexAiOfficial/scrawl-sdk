@@ -665,7 +665,8 @@ export class Scrawl {
     const keyed = Boolean(request.idempotencyKey);
     // A keyed submit whose first attempt is still running answers 409: wait for its stored response.
     const replayDeadline = Date.now() + ((json?.wait_seconds ?? 60) + 15) * 1000;
-    for (let attempt = 0; ; attempt += 1) {
+    let attempt = 0;
+    for (;;) {
       let response = null;
       let error = null;
       let refusal = null;
@@ -693,12 +694,13 @@ export class Scrawl {
       if (response?.status === 409 && keyed && Date.now() < replayDeadline
           && !neverRetry(codeOf(jsonBody(response.body)))) {
         await this._sleep(Math.max(1000, this._delay(0, response)));
-        continue;
+        continue;                                          // the first attempt still runs: not a failure, so not a retry
       }
       const canRetry = (method === "GET" || keyed) && attempt < this.maxRetries;
       if (response && !(canRetry && this._retryable(method, response))) return decode(response, raw, SCRUBBERS.get(this));
       if (error && !canRetry) throw error;
       await this._sleep(this._delay(attempt, response));
+      attempt += 1;
     }
   }
 

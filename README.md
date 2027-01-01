@@ -392,7 +392,8 @@ The SDKs retry automatically (`max_retries` / `maxRetries`, default 2), with exp
 
 - **GETs** retry on 429, 502, 503, 504 and network errors.
 - **Keyed submits** retry on 429, network errors, and a 502, 503 or 504 from a proxy. A 5xx in Scrawl's own error
-  format is final. If a retry finds the first attempt still running (409), the SDK waits for its stored response.
+  format is final. If a retry finds the first attempt still running (409), the SDK waits for its stored
+  response; those waits do not use up the retries.
 - **A retryable response asking for more than 60 s** is never retried with a shorter wait: it is raised at once,
   and its `retry_after` (`retryAfter` in TypeScript) holds the remaining seconds. This applies to 429 and
   retryable 502/503/504 responses; 429 keeps its existing behavior.

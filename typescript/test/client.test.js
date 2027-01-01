@@ -316,6 +316,19 @@ test("a keyed retry that meets its still-running first attempt (409) waits for t
   assert.ok(sleeps.slice(1).every((ms) => ms >= 1000), String(sleeps));
 });
 
+test("waiting for a running first attempt (409) does not use up the retries", async () => {
+  const busy = { status: 409, body: { error: { code: "conflict", message: "still in progress" } } };
+  const proxyPage = { status: 503, body: "<html>" };
+  const timedOut = new DOMException("timed out", "TimeoutError");
+  const { client, fetch } = makeClient([timedOut, busy, busy, proxyPage, DONE]);    // two failures, so two retries
+  assert.equal((await client.scrape("https://e.example")).status, "completed");
+  assert.equal(fetch.calls.length, 5);
+  assert.equal(new Set(fetch.calls.map((call) => call.headers["Idempotency-Key"])).size, 1);
+  const failing = makeClient([timedOut, busy, proxyPage, proxyPage, DONE]);
+  await assert.rejects(failing.client.scrape("https://e.example"), ServerError);    // a third failure is one too many
+  assert.equal(failing.fetch.calls.length, 4);
+});
+
 test("Scrawl's own 5xx on a keyed submit is final; a proxy's 5xx is retried; GETs retry both", async () => {
   const aiDown = { status: 502, body: { error: { code: "ai_provider_error", message: "provider timed out" } } };
   const { client, fetch } = makeClient([aiDown, DONE]);
