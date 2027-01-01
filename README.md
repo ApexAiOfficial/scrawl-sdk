@@ -15,7 +15,7 @@ AI provider, and, where the feature is enabled, extract a page's files and media
 | Area | Today |
 | --- | --- |
 | Source | Public in this repository, under the [Apache License 2.0](LICENSE) |
-| Releases | Python SDK 0.1.6 (tag `py-v0.1.6`) and TypeScript SDK 0.1.7 (tag `ts-v0.1.7`), published as [GitHub Releases](https://github.com/ApexAiOfficial/scrawl-sdk/releases) with installable files |
+| Releases | Python SDK 0.1.7 (tag `py-v0.1.7`) and TypeScript SDK 0.1.8 (tag `ts-v0.1.8`), published as [GitHub Releases](https://github.com/ApexAiOfficial/scrawl-sdk/releases) with installable files |
 | Package registries | **Not on PyPI or npm.** Install from a GitHub Release, a tag or a clone (see [Installation](#installation)) |
 | Maturity | Pre-1.0 (alpha). Until 1.0, a minor version may change the SDK API (see [Versioning](#versioning-and-compatibility)) |
 | What you need | Access to Scrawl: the endpoint and the API key ApexAi provides for your account. The SDKs cannot create keys and have no built-in remote endpoint |
@@ -82,17 +82,17 @@ From the GitHub Release (the built wheel):
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-python -m pip install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl
+python -m pip install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl
 scrawl --version
 ```
 
 From the release tag, built from source:
 
 ```bash
-python -m pip install "git+https://github.com/ApexAiOfficial/scrawl-sdk.git@py-v0.1.6#subdirectory=python"
+python -m pip install "git+https://github.com/ApexAiOfficial/scrawl-sdk.git@py-v0.1.7#subdirectory=python"
 ```
 
-From a clone (the `main` branch, or `git checkout py-v0.1.6` for the release):
+From a clone (the `main` branch, or `git checkout py-v0.1.7` for the release):
 
 ```bash
 git clone https://github.com/ApexAiOfficial/scrawl-sdk.git
@@ -108,7 +108,7 @@ out; if you have no direct connection, use an HTTP proxy or a package mirror for
 
 ```bash
 env -u ALL_PROXY -u HTTPS_PROXY -u HTTP_PROXY -u all_proxy -u https_proxy -u http_proxy \
-  python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl"
+  python -m pip install "scrawl-sdk[socks] @ https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl"
 ```
 
 To leave the proxy out for one client, pass your own: `Scrawl(http_client=httpx.Client(trust_env=False, timeout=90))`.
@@ -118,7 +118,7 @@ To leave the proxy out for one client, pass your own: `Scrawl(http_client=httpx.
 In your project's directory, from the GitHub Release (the packed tarball):
 
 ```bash
-npm install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/ts-v0.1.7/apexaiofficial-scrawl-0.1.7.tgz
+npm install https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/ts-v0.1.8/apexaiofficial-scrawl-0.1.8.tgz
 ```
 
 Or from a clone (npm links the folder as a `file:` dependency, so keep the clone where it is):
@@ -135,12 +135,12 @@ GitHub records a SHA-256 digest for every release file. This downloads the wheel
 the file's own; the two must be the same. It needs no GitHub account (on macOS, use `shasum -a 256`):
 
 ```bash
-curl -fsSLO https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.6/scrawl_sdk-0.1.6-py3-none-any.whl
-curl -fsSL https://api.github.com/repos/ApexAiOfficial/scrawl-sdk/releases/tags/py-v0.1.6 | python3 -c 'import json, sys; [print(a["digest"], a["name"]) for a in json.load(sys.stdin)["assets"]]'
-sha256sum scrawl_sdk-0.1.6-py3-none-any.whl
+curl -fsSLO https://github.com/ApexAiOfficial/scrawl-sdk/releases/download/py-v0.1.7/scrawl_sdk-0.1.7-py3-none-any.whl
+curl -fsSL https://api.github.com/repos/ApexAiOfficial/scrawl-sdk/releases/tags/py-v0.1.7 | python3 -c 'import json, sys; [print(a["digest"], a["name"]) for a in json.load(sys.stdin)["assets"]]'
+sha256sum scrawl_sdk-0.1.7-py3-none-any.whl
 ```
 
-With the GitHub CLI, signed in, `gh release view py-v0.1.6 --repo ApexAiOfficial/scrawl-sdk --json assets` shows the
+With the GitHub CLI, signed in, `gh release view py-v0.1.7 --repo ApexAiOfficial/scrawl-sdk --json assets` shows the
 same digests.
 
 ### Package registries (not yet)
@@ -620,7 +620,7 @@ Start with `scrawl doctor`: it names the failing check (`base_url`, `proxy_env`,
   userinfo defensively and reads URLs for `proxy set` and `proxy pool add` only from an environment variable or
   stdin, never argv. If an answer repeats the password, the SDKs' errors and the CLI's output show `***`.
 - **What is contacted.** The SDKs and the CLI send requests to the Scrawl endpoint at your base URL, with a
-  `User-Agent` naming the SDK and its version (`scrawl-python/0.1.6`, `scrawl-ts/0.1.7`). Only local fetch
+  `User-Agent` naming the SDK and its version (`scrawl-python/0.1.7`, `scrawl-ts/0.1.8`). Only local fetch
   (`local_fetch`, `localFetch`, `scrawl local-fetch`) also contacts another site: the page you ask for and its
   robots.txt, from your machine, as `ScrawlSDK/<version> (+local_fetch)`, never with your Scrawl key. It refuses
   link-local and cloud-metadata addresses (169.254.0.0/16, fe80::/10, fd00:ec2::254, `metadata.google.internal`,

@@ -5,6 +5,44 @@ versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor 
 The Python package (`scrawl-sdk`) and the npm package (`@apexaiofficial/scrawl`) are released separately; each
 entry says which one it covers.
 
+## Python 0.1.7 and TypeScript 0.1.8 (2027-01-01)
+
+Built against contract digest
+`sha256:82f0f7c18a3c44d38ff7c74594fa73af898dfedde04933921f3dec7b6cdfdde5` (unchanged).
+
+### Security
+- Both SDKs: an answer that repeats the proxy password or AI provider key its request sent can no longer show it. The
+  errors of `set_proxy`, `add_proxy_pool_entry` and `set_ai_provider` (`setProxy`, `addProxyPoolEntry`,
+  `setAiProvider`), and the error texts of their answers, show `***` instead, also when the answer writes the secret
+  URL-encoded or escaped.
+- CLI: the same for everything `scrawl ai` and `scrawl proxy` print, as text and as JSON; `scrawl proxy set`,
+  `scrawl proxy pool add` and `scrawl ai providers set` printed the secret when the server's error repeated the
+  request. The error texts of every command also mask the credentials in `SCRAWL_PROXY_URL` and `SCRAWL_AI_API_KEY`,
+  and the user name and password of any proxy URL. Page content and extracted data are printed as they are.
+
+### Fixed
+- Both SDKs: waiting for a first attempt that still runs (409) no longer uses up `max_retries` / `maxRetries`. A
+  timeout followed by such a wait and a proxy's 503 raised an error although the job was running.
+- Python: `close()`, and leaving a `with` block, no longer close the `http_client` you passed: it is yours to close.
+  If you relied on the client to close it, close it yourself.
+- Python: a deeply nested answer no longer raises `RecursionError`. JSON that Python itself cannot read is a
+  `ScrawlError`; the CLI says so and exits with 5.
+- TypeScript: a request that the `fetch` you passed aborts rejects with `APIConnectionError` and is not sent again. It
+  was reported as an `APITimeoutError` (a subclass) and retried. `localFetch` reports it as `fetch_failed`.
+- TypeScript: the wait helpers' deadlines no longer move when the system's date is set.
+
+### Documentation
+- The README's dataset example compares a job's status with the word the API sends, `completed`. It compared with
+  `COMPLETED`, so the code under it did not run.
+- The README names every method, command and keyed submit, and says how to register and test a proxy when a request is
+  refused with `egress_required`. The guides show `allow_link_local` and the opt-in asset class `archives`, and
+  [docs/versioning.md](docs/versioning.md) says that a patch version may add methods and options.
+
+### Tests and tools
+- `tools/check_contracts.py` checks a response's values at every depth: required fields, types and enum values. The
+  local fake API (`tools/fake_apexapi.py`) sends the contract's lower-case statuses and answers every covered
+  operation. The examples in the README and the guides run in both test suites.
+
 ## Python 0.1.6 and TypeScript 0.1.7 (2026-12-22)
 
 Built against contract digest
